@@ -15,14 +15,15 @@ const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
 
-const allowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://localhost:5173')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+const getAllowedOrigins = () =>
+  (process.env.FRONTEND_ORIGIN || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
 
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    if (!origin || getAllowedOrigins().includes(origin)) return callback(null, true);
     return callback(null, false);
   },
   credentials: true,

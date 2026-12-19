@@ -18,6 +18,14 @@ import {
 const router = Router();
 router.use(requireDatabase('Booking database is unavailable. Please try again shortly.'));
 
+const bookingCreateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many registration requests. Please wait and try again.' },
+});
+
 const lookupLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 40,
@@ -26,7 +34,7 @@ const lookupLimit = rateLimit({
   message: { error: 'Too many lookup requests. Please wait and try again.' },
 });
 
-router.post('/', optionalAuth, async (req, res, next) => {
+router.post('/', bookingCreateLimit, optionalAuth, async (req, res, next) => {
   const eventId = String(req.body?.eventId || '').trim();
   const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';

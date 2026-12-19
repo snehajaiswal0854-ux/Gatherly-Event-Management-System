@@ -14,21 +14,18 @@ before(async () => {
 });
 after(async () => { if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); });
 
-test('login reports MongoDB unavailable as a JSON 503 response', async () => {
-  const response = await fetch(`${baseUrl}/api/auth/login`, {
+test('google auth reports MongoDB unavailable as a JSON 503 response', async () => {
+  const response = await fetch(`${baseUrl}/api/auth/google`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'member@example.in', password: 'not-a-real-account' }),
+    body: JSON.stringify({ credential: 'sample-token' }),
   });
   assert.equal(response.status, 503);
   assert.match(response.headers.get('content-type') || '', /application\/json/);
   assert.match((await response.json()).error, /database is unavailable/i);
 });
 
-test('registration reports MongoDB unavailable as a JSON 503 response', async () => {
-  const response = await fetch(`${baseUrl}/api/auth/register`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Test Member', email: 'member@example.in', password: 'not-a-real-account' }),
-  });
+test('session inspection reports MongoDB unavailable as a JSON 503 response', async () => {
+  const response = await fetch(`${baseUrl}/api/auth/me`);
   assert.equal(response.status, 503);
   assert.match(response.headers.get('content-type') || '', /application\/json/);
   assert.match((await response.json()).error, /database is unavailable/i);

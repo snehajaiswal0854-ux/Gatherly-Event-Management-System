@@ -1,5 +1,7 @@
 import { ArrowRightIcon, MapPinIcon, SearchIcon } from './Icons';
 
+const WHATSAPP_NUMBER = (import.meta.env?.VITE_WHATSAPP_NUMBER || '').replace(/[^\d]/g, '');
+
 export default function Hero({
   searchQuery,
   locationQuery,
@@ -99,29 +101,31 @@ export default function Hero({
               Send an Enquiry <span aria-hidden="true">→</span>
             </button>
 
-            <a
-              className="hero__whatsapp-inline"
-              href="https://wa.me/919162545442?text=Hello%20Gatherly!%20I%20have%20an%20enquiry%20about%20your%20events."
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Contact Gatherly on WhatsApp"
-              title="Chat with Gatherly on WhatsApp"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="27"
-                height="27"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
+            {WHATSAPP_NUMBER && (
+              <a
+                className="hero__whatsapp-inline"
+                href={`https://wa.me/${WHATSAPP_NUMBER}?text=Hello%20Gatherly!%20I%20have%20an%20enquiry%20about%20your%20events.`}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Contact Gatherly on WhatsApp"
+                title="Chat with Gatherly on WhatsApp"
               >
-                <path d="M20.2 11.6a8.7 8.7 0 0 1-12.9 7.6L3 20l.9-4A8.7 8.7 0 1 1 20.2 11.6Z" />
-                <path d="M8.5 8.2c.4-.5 1-.5 1.4 0l1 1.4c.3.4.2.8-.1 1.1l-.5.5c.7 1.3 1.5 2.1 2.8 2.8l.5-.5c.3-.3.8-.4 1.1-.1l1.4 1c.5.4.5 1 0 1.4-.7.8-1.7 1-2.7.6-2.9-1.2-5.3-3.6-6.5-6.5-.4-1 .1-2 1.6-2.7Z" />
-              </svg>
-            </a>
+                <svg
+                  viewBox="0 0 24 24"
+                  width="27"
+                  height="27"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M20.2 11.6a8.7 8.7 0 0 1-12.9 7.6L3 20l.9-4A8.7 8.7 0 1 1 20.2 11.6Z" />
+                  <path d="M8.5 8.2c.4-.5 1-.5 1.4 0l1 1.4c.3.4.2.8-.1 1.1l-.5.5c.7 1.3 1.5 2.1 2.8 2.8l.5-.5c.3-.3.8-.4 1.1-.1l1.4 1c.5.4.5 1 0 1.4-.7.8-1.7 1-2.7.6-2.9-1.2-5.3-3.6-6.5-6.5-.4-1 .1-2 1.6-2.7Z" />
+                </svg>
+              </a>
+            )}
           </div>
         </div>
 

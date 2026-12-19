@@ -1,12 +1,20 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import Enquiry from '../models/Enquiry.js';
 import { requireDatabase } from '../middleware/requireDatabase.js';
 import { EMAIL_REGEX, isValidMobileNumber, normalizeMobileNumber } from '../utils/bookingHelpers.js';
 
 const router = Router();
 const dbGuard = requireDatabase('We could not submit your enquiry right now. Please try again later.');
+const contactLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many enquiry submissions. Please wait and try again.' },
+});
 
-router.post('/', dbGuard, async (req, res, next) => {
+router.post('/', contactLimit, dbGuard, async (req, res, next) => {
   try {
     const { name, email, phone, subject, message } = req.body || {};
     const cleanName = typeof name === 'string' ? name.trim() : '';

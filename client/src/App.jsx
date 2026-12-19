@@ -203,7 +203,6 @@ export default function App() {
   const upcomingEvents = useMemo(() => events.slice(0, 3), [events]);
   const availableEvents = useMemo(() => events.filter((ev) => ev.seatsLeft > 0).slice(0, 3), [events]);
   const popularEvents = useMemo(() => [...events].sort((a, b) => b.popularityScore - a.popularityScore).slice(0, 3), [events]);
-  const heroFeaturedEvent = popularEvents[0] || upcomingEvents[0] || null;
 
   const handleUseMyLocation = () => {
     if (!navigator.geolocation) {
@@ -303,9 +302,8 @@ export default function App() {
         return (
           <AuthModal
             mode="login"
-            intentMessage="Sign in to view your account details."
+            intentMessage="Sign in with your authorized Event Manager Google account to view your account details."
             onClose={() => navigate('/')}
-            onSwitchMode={(nextMode) => navigate(`${nextMode === 'signup' ? '/signup' : '/login'}?returnTo=%2Faccount`)}
             onAuthenticated={(nextUser) => {
               setUser(nextUser);
               navigate('/account', true);
@@ -346,9 +344,7 @@ export default function App() {
         return (
           <AuthModal
             mode="login"
-            isAdmin
             onClose={() => navigate('/')}
-            onSwitchMode={() => {}}
             onAuthenticated={handleAuthenticated}
           />
         );
@@ -382,9 +378,7 @@ export default function App() {
       return (
         <AuthModal
           mode="login"
-          isAdmin
           onClose={() => navigate('/')}
-          onSwitchMode={() => {}}
           onAuthenticated={handleAuthenticated}
         />
       );
@@ -412,11 +406,9 @@ export default function App() {
        <Hero
   searchQuery={searchQuery}
   locationQuery={locationQuery}
-  featuredEvent={heroFeaturedEvent}
   onSearchChange={setSearchQuery}
   onLocationChange={setLocationQuery}
   onExploreSubmit={handleExploreSubmit}
-  onSelectFeatured={setSelectedEvent}
   onNavigate={navigate}
 />
 
@@ -505,6 +497,7 @@ export default function App() {
     {renderPage()}
 
     <EventModal
+      key={selectedEvent?.id || 'closed'}
       event={selectedEvent}
       user={user}
       onClose={() => setSelectedEvent(null)}

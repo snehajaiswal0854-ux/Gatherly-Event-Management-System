@@ -20,13 +20,8 @@ if (process.env.JWT_SECRET.length < 32) {
   process.exit(1);
 }
 
-if (process.env.REQUIRE_EMAIL_VERIFICATION !== 'false') {
-  const smtpMissing = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM'].filter((key) => !process.env[key]);
-  if (smtpMissing.length) {
-    console.error(`API startup blocked; email verification is enabled and missing: ${smtpMissing.join(', ')}`);
-    console.error('Set REQUIRE_EMAIL_VERIFICATION=false in server/.env for local development without SMTP.');
-    process.exit(1);
-  }
+if (!process.env.GOOGLE_CLIENT_ID || !process.env.ADMIN_EMAILS) {
+  console.warn('Google Event Manager sign-in is not fully configured (set GOOGLE_CLIENT_ID and ADMIN_EMAILS in server/.env to enable /admin login).');
 }
 
 const port = Number(process.env.PORT || 5000);

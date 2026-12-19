@@ -1,19 +1,24 @@
-# React + Vite
+# Gatherly – India (Frontend)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + Vite 8 frontend for **Gatherly – India**, an editorial event discovery and direct seat-registration web application.
 
-Currently, two official plugins are available:
+## Setup
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Copy `.env.example` to `.env` if you need custom environment values:
+   - Leave `VITE_API_BASE_URL` blank for local development — Vite proxies `/api` requests to `http://127.0.0.1:5000` (configured in `vite.config.js`).
+   - Set `VITE_GOOGLE_CLIENT_ID` to your Google OAuth Web Client ID to enable Event Manager (`/admin`) sign-in.
+   - Optionally set `VITE_SUPPORT_EMAIL`, `VITE_SUPPORT_PHONE`, `VITE_WHATSAPP_NUMBER`, and `VITE_BUSINESS_ADDRESS` to display public contact details.
+2. Install dependencies and start the development server:
 
-## React Compiler
+```sh
+npm install
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Scripts
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
-# Gatherly client
-
-For local development, leave `VITE_API_BASE_URL` unset (or blank) and run the API on `127.0.0.1:5000`; Vite proxies `/api` there. For a separately hosted API, set `VITE_API_BASE_URL` to its origin before building the client and configure the API's `FRONTEND_ORIGIN` to the deployed client origin. This checkout contains no deployment-provider configuration or currently hosted API URL.
+- `npm run dev` — Start Vite development server (`http://localhost:5173`)
+- `npm run build` — Build production bundle to `dist/`
+- `npm run preview` — Preview the production build locally
+- `npm run lint` — Run ESLint across `src/`
+- `npm test` — Run unit tests (`node --test`)
