@@ -1,4 +1,6 @@
-const API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const DEFAULT_PRODUCTION_API_BASE_URL = 'https://gatherly-event-management-system.onrender.com';
+const envApiBaseUrl = (import.meta.env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const API_BASE_URL = envApiBaseUrl || (import.meta.env?.PROD ? DEFAULT_PRODUCTION_API_BASE_URL : '');
 
 export const apiUrl = (path) => `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
 

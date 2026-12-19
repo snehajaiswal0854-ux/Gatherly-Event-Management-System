@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatRupees, isValidMobile, parsePriceAmount, readApiJson } from '../src/lib/api.js';
+import { apiUrl, formatRupees, isValidMobile, parsePriceAmount, readApiJson } from '../src/lib/api.js';
 import { findClosestEventCity } from '../src/lib/location.js';
 
 test('reads successful JSON responses', async () => {
@@ -54,4 +54,9 @@ test('matches browser coordinates only to cities present in the catalogue', () =
   assert.equal(match?.city, 'Bengaluru');
   assert.equal(match?.distanceKm, 0);
   assert.equal(findClosestEventCity(12.9716, 77.5946, ['UnknownCity']), null);
+});
+
+test('builds normalized API paths with leading slash', () => {
+  assert.equal(apiUrl('/api/events').endsWith('/api/events'), true);
+  assert.equal(apiUrl('api/events').endsWith('/api/events'), true);
 });
