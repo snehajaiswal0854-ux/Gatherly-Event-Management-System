@@ -46,7 +46,7 @@ export default function Navbar({ user, onLogout, onNavigate }) {
     ) : (
       <>
         {routeLink('/my-events', 'My Events', 'navbar__my-events', mobile)}
-        {routeLink('/admin', 'Manager Sign In', 'btn--primary navbar__signup', mobile)}
+        
       </>
     )
   );
