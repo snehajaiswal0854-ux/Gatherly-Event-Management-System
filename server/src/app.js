@@ -12,18 +12,20 @@ import { requireDatabase } from './middleware/requireDatabase.js';
 import { buildEventLookup, computeAvailableSeats } from './utils/eventLookup.js';
 
 const app = express();
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(helmet());
 
 const getAllowedOrigins = () =>
   (process.env.FRONTEND_ORIGIN || 'http://localhost:5173')
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || getAllowedOrigins().includes(origin)) return callback(null, true);
+    const normalized = origin ? origin.replace(/\/+$/, '') : '';
+    if (!origin || getAllowedOrigins().includes(normalized)) return callback(null, true);
     return callback(null, false);
   },
   credentials: true,

@@ -302,7 +302,7 @@ export default function App() {
         return (
           <AuthModal
             mode="login"
-            intentMessage="Sign in with your authorized Event Manager Google account to view your account details."
+            intentMessage="Sign in with your authorized Event Manager account to view your account details."
             onClose={() => navigate('/')}
             onAuthenticated={(nextUser) => {
               setUser(nextUser);

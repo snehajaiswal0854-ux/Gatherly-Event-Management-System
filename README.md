@@ -13,7 +13,7 @@ A full-stack Event Management System built for discovering curated Indian events
 - **Direct Guest Seat Registration**: Register 1–20 tickets without creating an account. Uses `Idempotency-Key` headers to prevent duplicate bookings on retries, performs atomic MongoDB capacity updates to prevent overbooking, and issues a unique `GI-...` booking reference ID.
 - **My Events & Self-Service Cancellation**: Look up bookings securely using the Booking Reference ID and registrant email address, view ticket summaries, and cancel registrations with automatic seat restoration.
 - **Contact & Enquiry Form**: Submit enquiries stored in MongoDB (`Enquiry` collection), with optional verified support email, phone, WhatsApp, and business address configured via environment variables.
-- **Event Manager Portal (`/admin`)**: Protected via Google Sign-In (`@react-oauth/google` + `google-auth-library`), `ADMIN_EMAILS` allowlist, and `HttpOnly`, `SameSite=Lax` JWT session cookies. Managers can view live capacity across all events, filter registrations by event or status, and cancel bookings.
+- **Event Manager Portal (`/admin`)**: Protected via manager email and password login (`ADMIN_EMAIL`, `ADMIN_PASSWORD`) backed by `bcryptjs` and `HttpOnly` JWT session cookies (`SameSite=Lax` in local dev, `SameSite=None; Secure` in production). Managers can view live capacity across all events, filter registrations by event or status, and cancel bookings.
 - **Responsive Design**: Desktop, tablet, and mobile layouts with a mobile navigation drawer and accessible form states.
 
 ---
@@ -22,10 +22,10 @@ A full-stack Event Management System built for discovering curated Indian events
 
 | Layer | Technologies |
 | --- | --- |
-| **Frontend** | React 19, Vite 8, CSS3, `@react-oauth/google`, ESLint |
-| **Backend** | Node.js, Express 4, Mongoose 9, `helmet`, `cors`, `cookie-parser`, `express-rate-limit` |
+| **Frontend** | React 19, Vite 8, CSS3, ESLint |
+| **Backend** | Node.js, Express 4, Mongoose 9, `bcryptjs`, `helmet`, `cors`, `cookie-parser`, `express-rate-limit` |
 | **Database** | MongoDB |
-| **Authentication** | JSON Web Tokens (`jsonwebtoken` in `HttpOnly` cookies), Google OAuth ID Token verification (`google-auth-library`) |
+| **Authentication** | JSON Web Tokens (`jsonwebtoken` in `HttpOnly` cookies) with environment-configured Event Manager credentials |
 | **Testing** | Node.js built-in test runner (`node --test`) |
 
 ---
@@ -39,7 +39,7 @@ Event-Management-System/
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── AdminDashboard.jsx  # Event Manager registrations & capacity view
-│   │   │   ├── AuthModal.jsx       # Google Sign-In panel for Event Managers
+│   │   │   ├── AuthModal.jsx       # Email & password sign-in panel for Event Managers
 │   │   │   ├── Categories.jsx      # 3×2 category browser
 │   │   │   ├── ContactPage.jsx     # Enquiry form and verified contact details
 │   │   │   ├── Dashboard.jsx       # My Events & booking reference lookup/cancel
@@ -75,7 +75,7 @@ Event-Management-System/
 │   │   │   └── User.js             # User & Event Manager accounts
 │   │   ├── routes/
 │   │   │   ├── admin.js            # Manager registration overview & cancellations
-│   │   │   ├── auth.js             # Google Sign-In, `/me` session, and logout
+│   │   │   ├── auth.js             # Manager email/password login, `/me` session, and logout
 │   │   │   ├── bookings.js         # Booking creation, lookup, cancel, and `/mine`
 │   │   │   └── contact.js          # Public enquiry submission
 │   │   ├── seed/
@@ -92,6 +92,7 @@ Event-Management-System/
 │   ├── .env.example                # Backend environment variable template
 │   └── package.json
 ├── docs/screenshots/               # Application screenshots
+├── render.yaml                     # Render Blueprint for API web service & static site
 ├── .gitignore
 └── README.md
 ```
@@ -104,7 +105,6 @@ Event-Management-System/
 
 - **Node.js** v18+ (tested on v26)
 - **MongoDB** (local `mongod` instance or MongoDB Atlas URI)
-- *(Optional)* A **Google OAuth 2.0 Web Client ID** if you want to sign in to the `/admin` Event Manager portal
 
 ### 1. Clone the repository
 
@@ -129,8 +129,9 @@ Edit `server/.env` with your local values (never commit `.env` files):
 - `MONGODB_URI=mongodb://127.0.0.1:27017/gatherly`
 - `JWT_SECRET=<at-least-32-random-characters>`
 - `JWT_EXPIRES_IN=1d`
-- `GOOGLE_CLIENT_ID=<your-google-oauth-client-id>` *(optional for public browsing; required for `/admin`)*
-- `ADMIN_EMAILS=<comma-separated-manager-google-emails>` *(required for `/admin`)*
+- `ADMIN_EMAIL=<manager-login-email>` *(optional for public browsing; required for `/admin`)*
+- `ADMIN_PASSWORD=<strong-manager-password>` *(required for `/admin`)*
+- `ADMIN_NAME=Event Manager` *(optional display name)*
 
 Seed the sample Indian event catalogue and start the backend:
 
@@ -151,7 +152,6 @@ cp .env.example .env
 
 In `client/.env`:
 - Leave `VITE_API_BASE_URL` blank for local development (Vite automatically proxies `/api` to `http://127.0.0.1:5000`).
-- Set `VITE_GOOGLE_CLIENT_ID` to match your backend `GOOGLE_CLIENT_ID` to enable Google Sign-In on `/admin`.
 - Optionally set `VITE_SUPPORT_EMAIL`, `VITE_SUPPORT_PHONE`, `VITE_WHATSAPP_NUMBER`, and `VITE_BUSINESS_ADDRESS`.
 
 Start the Vite dev server:
@@ -177,7 +177,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 | `GET /api/bookings/mine` | Authenticated | List bookings belonging to the signed-in user |
 | `DELETE /api/bookings/:id` | Authenticated | Cancel user's booking and restore seats |
 | `POST /api/contact` | Public (rate-limited) | Record a contact enquiry in MongoDB |
-| `POST /api/auth/google` | Public (rate-limited) | Verify Google ID token against `ADMIN_EMAILS` & set JWT cookie |
+| `POST /api/auth/login` | Public (rate-limited) | Verify Event Manager email/password & set `HttpOnly` JWT cookie |
 | `GET /api/auth/me` | Authenticated | Return current signed-in user from JWT cookie |
 | `POST /api/auth/logout` | Public | Clear the `gatherly_session` cookie |
 | `GET /api/admin/registrations` | Admin | Filterable list of all registrations, events, and seat summary |

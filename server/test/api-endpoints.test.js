@@ -2,8 +2,8 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { OAuth2Client } from 'google-auth-library';
 import app from '../src/app.js';
 import User from '../src/models/User.js';
 import Event from '../src/models/Event.js';
@@ -68,8 +68,9 @@ const stub = (obj, key, fn) => {
 before(async () => {
   process.env.FRONTEND_ORIGIN = 'http://localhost:5173';
   process.env.JWT_SECRET = 'test-secret-key-at-least-thirty-two-characters-long';
-  process.env.GOOGLE_CLIENT_ID = 'test-google-client-id';
-  process.env.ADMIN_EMAILS = 'manager@gatherly.test';
+  process.env.ADMIN_EMAIL = 'manager@gatherly.test';
+  process.env.ADMIN_PASSWORD = 'ManagerPass123!';
+  process.env.ADMIN_NAME = 'Manager Admin';
 
   store = createMemoryStore();
   readyStateDescriptor = Object.getOwnPropertyDescriptor(mongoose.connection, 'readyState');
@@ -245,46 +246,15 @@ before(async () => {
     return created;
   });
 
-  stub(OAuth2Client.prototype, 'verifyIdToken', async ({ idToken }) => {
-    if (idToken === 'google-token-manager') {
-      return {
-        getPayload: () => ({
-          sub: 'google-sub-manager',
-          email: 'manager@gatherly.test',
-          email_verified: true,
-          name: 'Manager Admin',
-        }),
-      };
-    }
-    if (idToken === 'google-token-nonadmin') {
-      return {
-        getPayload: () => ({
-          sub: 'google-sub-user',
-          email: 'aarav@example.in',
-          email_verified: true,
-          name: 'Aarav Sharma',
-        }),
-      };
-    }
-    throw new Error('Invalid token');
-  });
-
   await seedEvents();
 
-  // Seed one regular user and one manager user for role-enforcement tests.
+  // Seed one regular user with a password hash to verify role enforcement.
   store.users.push({
     _id: newObjectId(),
     name: 'Aarav Sharma',
     email: 'aarav@example.in',
+    passwordHash: await bcrypt.hash('UserPass123!', 10),
     role: 'user',
-    emailVerified: true,
-  });
-  store.users.push({
-    _id: newObjectId(),
-    name: 'Manager Admin',
-    email: 'manager@gatherly.test',
-    googleId: 'google-sub-manager',
-    role: 'admin',
     emailVerified: true,
   });
 
@@ -420,13 +390,21 @@ test('auth and protected manager/admin endpoints enforce roles and return regist
   const unauthAdmin = await fetch(`${baseUrl}/api/admin/registrations`);
   assert.equal(unauthAdmin.status, 401);
 
-  // Non-admin Google account rejected with 403.
-  const nonAdminGoogle = await fetch(`${baseUrl}/api/auth/google`, {
+  // Wrong manager password rejected with 401.
+  const badMgrLogin = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ credential: 'google-token-nonadmin' }),
+    body: JSON.stringify({ email: 'manager@gatherly.test', password: 'WrongPassword!' }),
   });
-  assert.equal(nonAdminGoogle.status, 403);
+  assert.equal(badMgrLogin.status, 401);
+
+  // Non-admin account rejected from manager sign-in with 403.
+  const nonAdminLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'aarav@example.in', password: 'UserPass123!' }),
+  });
+  assert.equal(nonAdminLogin.status, 403);
 
   // Regular user session blocked from admin route with 403.
   const regularUser = store.users.find((u) => u.email === 'aarav@example.in');
@@ -440,11 +418,11 @@ test('auth and protected manager/admin endpoints enforce roles and return regist
   });
   assert.equal(forbiddenAdmin.status, 403);
 
-  // Authorized Event Manager Google Sign-In succeeds and sets session cookie.
-  const mgrLogin = await fetch(`${baseUrl}/api/auth/google`, {
+  // Authorized Event Manager email/password sign-in succeeds and sets session cookie.
+  const mgrLogin = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ credential: 'google-token-manager' }),
+    body: JSON.stringify({ email: 'manager@gatherly.test', password: 'ManagerPass123!' }),
   });
   assert.equal(mgrLogin.status, 200);
   const mgrData = await mgrLogin.json();

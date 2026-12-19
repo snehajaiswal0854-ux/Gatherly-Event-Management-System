@@ -14,10 +14,10 @@ before(async () => {
 });
 after(async () => { if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); });
 
-test('google auth reports MongoDB unavailable as a JSON 503 response', async () => {
-  const response = await fetch(`${baseUrl}/api/auth/google`, {
+test('manager login reports MongoDB unavailable as a JSON 503 response', async () => {
+  const response = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ credential: 'sample-token' }),
+    body: JSON.stringify({ email: 'manager@example.in', password: 'not-a-real-account' }),
   });
   assert.equal(response.status, 503);
   assert.match(response.headers.get('content-type') || '', /application\/json/);

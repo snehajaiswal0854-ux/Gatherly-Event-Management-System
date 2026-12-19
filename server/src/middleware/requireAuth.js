@@ -8,9 +8,6 @@ export async function requireAuth(req, res, next) {
     const claims = jwt.verify(token, process.env.JWT_SECRET, { issuer: 'gatherly-api', audience: 'gatherly-client' });
     const user = await User.findById(claims.sub).select('name email emailVerified role');
     if (!user) return res.status(401).json({ error: 'Your session is no longer valid. Please sign in again.' });
-    if (process.env.REQUIRE_EMAIL_VERIFICATION !== 'false' && !user.emailVerified) {
-      return res.status(403).json({ error: 'Verify your email before continuing.' });
-    }
     req.user = user;
     next();
   } catch (error) {
@@ -27,7 +24,7 @@ export async function optionalAuth(req, _res, next) {
   try {
     const claims = jwt.verify(token, process.env.JWT_SECRET, { issuer: 'gatherly-api', audience: 'gatherly-client' });
     const user = await User.findById(claims.sub).select('name email emailVerified role');
-    if (user && (process.env.REQUIRE_EMAIL_VERIFICATION === 'false' || user.emailVerified)) {
+    if (user) {
       req.user = user;
     }
   } catch {

@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
-import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
-import { apiUrl, readApiJson } from '../lib/api';
+import { EMAIL_PATTERN, apiUrl, readApiJson } from '../lib/api';
 
 const API = apiUrl('/api/auth');
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 const readableError = (error) => {
   if (error instanceof TypeError || error.name === 'TimeoutError' || error.name === 'AbortError') {
@@ -18,6 +16,8 @@ export default function AuthModal({
   onClose,
   onAuthenticated,
 }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -32,15 +32,27 @@ export default function AuthModal({
 
   if (!mode) return null;
 
-  const handleGoogleSuccess = async (credentialResponse) => {
+  const handleSubmit = async (submitEvent) => {
+    submitEvent.preventDefault();
     setError('');
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(cleanEmail)) {
+      setError('Please enter a valid manager email address.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your manager password.');
+      return;
+    }
+
     setBusy(true);
     try {
-      const response = await fetch(`${API}/google`, {
+      const response = await fetch(`${API}/login`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credential: credentialResponse.credential }),
+        body: JSON.stringify({ email: cleanEmail, password }),
         signal: AbortSignal.timeout(10000),
       });
       const data = await readApiJson(response, 'Authentication service');
@@ -63,30 +75,44 @@ export default function AuthModal({
           Event Manager Sign In
         </h1>
         <p className="modal__description">
-          {intentMessage || 'Sign in with your authorized Google account to manage events and registrations. Visitors do not need an account to book events.'}
+          {intentMessage || 'Sign in with your authorized Event Manager credentials to manage events and registrations. Visitors do not need an account to book events.'}
         </p>
 
         {error && <p className="auth-error" role="alert">{error}</p>}
 
-        {!GOOGLE_CLIENT_ID ? (
-          <p className="auth-error" role="alert">
-            Google Sign-In is not configured yet. Please set VITE_GOOGLE_CLIENT_ID in client/.env.
-          </p>
-        ) : (
-          <div style={{ display: 'flex', justifyContent: 'center', margin: '1.5rem 0', opacity: busy ? 0.6 : 1 }}>
-            <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
-              <GoogleLogin
-                onSuccess={handleGoogleSuccess}
-                onError={() => setError('Google Sign-In failed. Please try again.')}
-                text="continue_with"
-                shape="rectangular"
-                size="large"
-                useOneTap={false}
-              />
-            </GoogleOAuthProvider>
+        <form className="auth-form" onSubmit={handleSubmit} noValidate>
+          <div className="auth-form__group">
+            <label htmlFor="manager-email" className="auth-form__label">Manager Email *</label>
+            <input
+              id="manager-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="manager@example.com"
+              className="auth-form__input"
+            />
           </div>
-        )
-        }
+
+          <div className="auth-form__group">
+            <label htmlFor="manager-password" className="auth-form__label">Password *</label>
+            <input
+              id="manager-password"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter manager password"
+              className="auth-form__input"
+            />
+          </div>
+
+          <button type="submit" disabled={busy} className="btn btn--primary btn--full">
+            {busy ? 'Signing in…' : 'Sign In as Manager'}
+          </button>
+        </form>
 
         <button type="button" className="auth-page__back" onClick={onClose}>
           Back to event browsing

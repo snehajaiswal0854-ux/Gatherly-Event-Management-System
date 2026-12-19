@@ -20,8 +20,8 @@ if (process.env.JWT_SECRET.length < 32) {
   process.exit(1);
 }
 
-if (!process.env.GOOGLE_CLIENT_ID || !process.env.ADMIN_EMAILS) {
-  console.warn('Google Event Manager sign-in is not fully configured (set GOOGLE_CLIENT_ID and ADMIN_EMAILS in server/.env to enable /admin login).');
+if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
+  console.warn('Event Manager credentials are not configured (set ADMIN_EMAIL and ADMIN_PASSWORD in server/.env to enable /admin login).');
 }
 
 const port = Number(process.env.PORT || 5000);
