@@ -32,7 +32,8 @@ async function connectDatabase() {
   if (connecting || mongoose.connection.readyState === 1) return true;
   connecting = true;
   try {
-    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    const mongoUri = process.env.MONGODB_URI.trim().replace(/^(['"])(.*)\1$/, '$2');
+    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 });
     if (reconnectTimer) {
       clearInterval(reconnectTimer);
       reconnectTimer = null;
