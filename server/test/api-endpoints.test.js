@@ -1,0 +1,444 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+import app from '../src/app.js';
+import User from '../src/models/User.js';
+import Event from '../src/models/Event.js';
+import Booking from '../src/models/Booking.js';
+import Enquiry from '../src/models/Enquiry.js';
+import { SEED_EVENTS, seedEvents } from '../src/seed/seedEvents.js';
+
+const newObjectId = () => new mongoose.Types.ObjectId().toString();
+
+function createMemoryStore() {
+  const users = [];
+  const events = [];
+  const bookings = [];
+  const enquiries = [];
+
+  const matchesEventLookup = (ev, filter) => {
+    if (filter.published !== undefined && ev.published !== filter.published) return false;
+    if (filter._id && String(ev._id) !== String(filter._id)) return false;
+    if (filter.$or) {
+      const ok = filter.$or.some((clause) => {
+        if (clause.id !== undefined) return ev.id === clause.id;
+        if (clause._id !== undefined) return String(ev._id) === String(clause._id);
+        return false;
+      });
+      if (!ok) return false;
+    }
+    return true;
+  };
+
+  const matchesBookingFilter = (b, filter) => {
+    if (filter._id && String(b._id) !== String(filter._id)) return false;
+    if (filter.bookingRef && b.bookingRef !== filter.bookingRef) return false;
+    if (filter.email && b.email !== filter.email) return false;
+    if (filter.idempotencyKey && b.idempotencyKey !== filter.idempotencyKey) return false;
+    if (filter.status && b.status !== filter.status) return false;
+    if (filter.event && String(b.event) !== String(filter.event)) return false;
+    if (filter.$or) {
+      const ok = filter.$or.some((clause) => {
+        if (clause.user !== undefined) return String(b.user) === String(clause.user);
+        if (clause.email !== undefined) return b.email === clause.email;
+        return false;
+      });
+      if (!ok) return false;
+    }
+    return true;
+  };
+
+  return { users, events, bookings, enquiries, matchesEventLookup, matchesBookingFilter };
+}
+
+let server;
+let baseUrl;
+const originals = [];
+let store;
+let readyStateDescriptor;
+
+const stub = (obj, key, fn) => {
+  originals.push([obj, key, obj[key]]);
+  obj[key] = fn;
+};
+
+before(async () => {
+  process.env.FRONTEND_ORIGIN = 'http://localhost:5173';
+  process.env.JWT_SECRET = 'test-secret-key-at-least-thirty-two-characters-long';
+  process.env.REQUIRE_EMAIL_VERIFICATION = 'false';
+
+  store = createMemoryStore();
+  readyStateDescriptor = Object.getOwnPropertyDescriptor(mongoose.connection, 'readyState');
+  Object.defineProperty(mongoose.connection, 'readyState', { configurable: true, get: () => 1 });
+
+  stub(Event, 'bulkWrite', async (ops) => {
+    let upsertedCount = 0;
+    let modifiedCount = 0;
+    let matchedCount = 0;
+    for (const op of ops) {
+      const { filter, update } = op.updateOne;
+      const existing = store.events.find((e) => e.id === filter.id);
+      if (existing) {
+        matchedCount += 1;
+        Object.assign(existing, update.$set);
+        modifiedCount += 1;
+      } else {
+        store.events.push({
+          _id: newObjectId(),
+          bookedSeats: update.$setOnInsert?.bookedSeats ?? 0,
+          ...update.$set,
+        });
+        upsertedCount += 1;
+      }
+    }
+    return { upsertedCount, modifiedCount, matchedCount };
+  });
+
+  stub(Event, 'find', (filter = {}) => ({
+    sort: () => ({
+      lean: async () =>
+        store.events
+          .filter((e) => (filter.published !== undefined ? e.published === filter.published : true))
+          .sort((a, b) => new Date(a.startDate) - new Date(b.startDate)),
+    }),
+  }));
+
+  stub(Event, 'findOne', (filter) => ({
+    lean: async () => store.events.find((e) => store.matchesEventLookup(e, filter)) || null,
+  }));
+
+  stub(Event, 'findById', (id) => ({
+    lean: async () => store.events.find((e) => String(e._id) === String(id)) || null,
+  }));
+
+  stub(Event, 'exists', async (filter) => {
+    const found = store.events.find((e) => store.matchesEventLookup(e, filter));
+    return found ? { _id: found._id } : null;
+  });
+
+  stub(Event, 'findOneAndUpdate', async (filter, update) => {
+    const ev = store.events.find((e) => store.matchesEventLookup(e, filter));
+    if (!ev) return null;
+    if (filter.$expr?.$lte) {
+      const inc = filter.$expr.$lte[0].$add[1];
+      if (ev.bookedSeats + inc > ev.totalCapacity) return null;
+    }
+    if (filter.bookedSeats?.$gte !== undefined && ev.bookedSeats < filter.bookedSeats.$gte) {
+      return null;
+    }
+    if (update.$inc?.bookedSeats !== undefined) {
+      ev.bookedSeats += update.$inc.bookedSeats;
+    }
+    return { ...ev };
+  });
+
+  stub(Event, 'updateOne', async (filter, update) => {
+    const ev = store.events.find((e) => store.matchesEventLookup(e, filter));
+    if (!ev) return { modifiedCount: 0 };
+    if (filter.bookedSeats?.$gte !== undefined && ev.bookedSeats < filter.bookedSeats.$gte) {
+      return { modifiedCount: 0 };
+    }
+    if (update.$inc?.bookedSeats !== undefined) {
+      ev.bookedSeats += update.$inc.bookedSeats;
+    }
+    return { modifiedCount: 1 };
+  });
+
+  stub(User, 'findOne', (filter) => {
+    const found = store.users.find((u) => u.email === filter.email) || null;
+    const result = found ? { ...found } : null;
+    return {
+      select: async () => result,
+      then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
+    };
+  });
+
+  stub(User, 'findById', (id) => ({
+    select: async () => {
+      const found = store.users.find((u) => String(u._id) === String(id));
+      return found
+        ? { _id: found._id, name: found.name, email: found.email, emailVerified: found.emailVerified, role: found.role || 'user' }
+        : null;
+    },
+  }));
+
+  stub(User, 'create', async (doc) => {
+    if (store.users.some((u) => u.email === doc.email)) {
+      const err = new Error('Duplicate');
+      err.code = 11000;
+      throw err;
+    }
+    const created = { _id: newObjectId(), role: 'user', ...doc };
+    store.users.push(created);
+    return { ...created };
+  });
+
+  stub(Booking, 'findOne', (filter) => {
+    const found = store.bookings.find((b) => store.matchesBookingFilter(b, filter)) || null;
+    const hydrate = (item) =>
+      item ? { ...item, event: store.events.find((e) => String(e._id) === String(item.event)) || null } : null;
+    return {
+      populate: () => ({
+        lean: async () => hydrate(found),
+      }),
+      lean: async () => (found ? { ...found } : null),
+      then: (resolve, reject) => Promise.resolve(found ? { ...found } : null).then(resolve, reject),
+    };
+  });
+
+  stub(Booking, 'create', async (doc) => {
+    if (store.bookings.some((b) => b.email === doc.email && b.idempotencyKey === doc.idempotencyKey)) {
+      const err = new Error('Duplicate booking key');
+      err.code = 11000;
+      throw err;
+    }
+    const created = { _id: newObjectId(), status: 'confirmed', createdAt: new Date().toISOString(), ...doc };
+    store.bookings.push(created);
+    return { ...created };
+  });
+
+  stub(Booking, 'find', (filter = {}) => ({
+    populate: () => ({
+      sort: () => ({
+        lean: async () =>
+          store.bookings
+            .filter((b) => store.matchesBookingFilter(b, filter))
+            .slice()
+            .reverse()
+            .map((b) => ({
+              ...b,
+              event: store.events.find((e) => String(e._id) === String(b.event)) || null,
+            })),
+      }),
+    }),
+  }));
+
+  stub(Booking, 'findOneAndUpdate', async (filter, update) => {
+    const found = store.bookings.find((b) => store.matchesBookingFilter(b, filter));
+    if (!found) return null;
+    if (update.$set) Object.assign(found, update.$set);
+    return { ...found };
+  });
+
+  stub(Booking, 'updateOne', async (filter, update) => {
+    const found = store.bookings.find((b) => store.matchesBookingFilter(b, filter));
+    if (!found) return { modifiedCount: 0 };
+    if (update.$set) Object.assign(found, update.$set);
+    return { modifiedCount: 1 };
+  });
+
+  stub(Enquiry, 'create', async (doc) => {
+    const created = { _id: newObjectId(), ...doc };
+    store.enquiries.push(created);
+    return created;
+  });
+
+  await seedEvents();
+
+  // Seed one protected manager user directly in memory store for admin tests.
+  store.users.push({
+    _id: newObjectId(),
+    name: 'Manager Admin',
+    email: 'manager@gatherly.test',
+    passwordHash: await bcrypt.hash('ManagerPass123!', 10),
+    role: 'admin',
+    emailVerified: true,
+  });
+
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  for (const [obj, key, orig] of originals.reverse()) {
+    obj[key] = orig;
+  }
+  if (readyStateDescriptor) {
+    Object.defineProperty(mongoose.connection, 'readyState', readyStateDescriptor);
+  } else {
+    delete mongoose.connection.readyState;
+  }
+  if (server) {
+    await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
+
+test('health, seedEvents, GET /api/events and GET /api/events/:id work', async () => {
+  const health = await fetch(`${baseUrl}/api/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok', database: 'connected' });
+
+  const listRes = await fetch(`${baseUrl}/api/events`);
+  assert.equal(listRes.status, 200);
+  const listData = await listRes.json();
+  assert.equal(listData.events.length, SEED_EVENTS.length);
+  assert.equal(listData.events[0].seatsLeft, 140);
+
+  const singleRes = await fetch(`${baseUrl}/api/events/evt-05`);
+  assert.equal(singleRes.status, 200);
+  const singleData = await singleRes.json();
+  assert.equal(singleData.event.id, 'evt-05');
+  assert.equal(singleData.event.availableSeats, 16);
+});
+
+test('direct guest event registration, validation, idempotency, overbooking, lookup, and cancellation work without login', async () => {
+  const badRes = await fetch(`${baseUrl}/api/bookings`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+    body: JSON.stringify({ eventId: 'evt-05', fullName: 'A', email: 'bad', mobileNumber: '123', quantity: 2 }),
+  });
+  assert.equal(badRes.status, 400);
+
+  const idemKey = crypto.randomUUID();
+  const bookRes = await fetch(`${baseUrl}/api/bookings`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'Idempotency-Key': idemKey },
+    body: JSON.stringify({
+      eventId: 'evt-05',
+      fullName: 'Rohan Kulkarni',
+      email: 'rohan@example.in',
+      mobileNumber: '9876543210',
+      quantity: 10,
+    }),
+  });
+  assert.equal(bookRes.status, 201);
+  const bookData = await bookRes.json();
+  assert.equal(bookData.availableSeats, 6);
+  assert.equal(bookData.booking.fullName, 'Rohan Kulkarni');
+  assert.match(bookData.booking.bookingRef, /^GI-/);
+
+  // Duplicate retry does not double-book.
+  const retryRes = await fetch(`${baseUrl}/api/bookings`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'Idempotency-Key': idemKey },
+    body: JSON.stringify({
+      eventId: 'evt-05',
+      fullName: 'Rohan Kulkarni',
+      email: 'rohan@example.in',
+      mobileNumber: '9876543210',
+      quantity: 10,
+    }),
+  });
+  assert.equal(retryRes.status, 200);
+  assert.equal((await retryRes.json()).availableSeats, 6);
+
+  // Overbooking rejected.
+  const overbookRes = await fetch(`${baseUrl}/api/bookings`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+    body: JSON.stringify({
+      eventId: 'evt-05',
+      fullName: 'Meera Iyer',
+      email: 'meera@example.in',
+      mobileNumber: '+91 98765 00001',
+      quantity: 7,
+    }),
+  });
+  assert.equal(overbookRes.status, 409);
+
+  // Lookup with wrong email fails; matching ref + email succeeds.
+  const wrongLookup = await fetch(`${baseUrl}/api/bookings/lookup`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ bookingRef: bookData.booking.bookingRef, email: 'other@example.in' }),
+  });
+  assert.equal(wrongLookup.status, 404);
+
+  const okLookup = await fetch(`${baseUrl}/api/bookings/lookup`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ bookingRef: bookData.booking.bookingRef, email: 'rohan@example.in' }),
+  });
+  assert.equal(okLookup.status, 200);
+  assert.equal((await okLookup.json()).booking.quantity, 10);
+
+  // Guest cancel restores seats; second cancel returns 404.
+  const cancelRes = await fetch(`${baseUrl}/api/bookings/cancel`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ bookingRef: bookData.booking.bookingRef, email: 'rohan@example.in' }),
+  });
+  assert.equal(cancelRes.status, 200);
+  const cancelData = await cancelRes.json();
+  assert.equal(cancelData.booking.status, 'cancelled');
+  assert.equal(cancelData.availableSeats, 16);
+
+  const secondCancel = await fetch(`${baseUrl}/api/bookings/cancel`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ bookingRef: bookData.booking.bookingRef, email: 'rohan@example.in' }),
+  });
+  assert.equal(secondCancel.status, 404);
+});
+
+test('auth and protected manager/admin endpoints enforce roles and return registrations', async () => {
+  // Unauthenticated admin access blocked with 401.
+  const unauthAdmin = await fetch(`${baseUrl}/api/admin/registrations`);
+  assert.equal(unauthAdmin.status, 401);
+
+  // Regular user signup & login.
+  const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Aarav Sharma', email: 'aarav@example.in', password: 'Password123!' }),
+  });
+  assert.equal(regRes.status, 201);
+  const userCookie = regRes.headers.get('set-cookie').split(';')[0];
+
+  // Non-admin user blocked with 403.
+  const forbiddenAdmin = await fetch(`${baseUrl}/api/admin/registrations`, { headers: { cookie: userCookie } });
+  assert.equal(forbiddenAdmin.status, 403);
+
+  // Manager login.
+  const mgrLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'manager@gatherly.test', password: 'ManagerPass123!' }),
+  });
+  assert.equal(mgrLogin.status, 200);
+  const mgrData = await mgrLogin.json();
+  assert.equal(mgrData.user.role, 'admin');
+  const mgrCookie = mgrLogin.headers.get('set-cookie').split(';')[0];
+
+  const adminList = await fetch(`${baseUrl}/api/admin/registrations?eventId=evt-05`, {
+    headers: { cookie: mgrCookie },
+  });
+  assert.equal(adminList.status, 200);
+  const adminData = await adminList.json();
+  assert.equal(adminData.registrations.length, 1);
+  assert.equal(adminData.registrations[0].mobileNumber, '9876543210');
+  assert.equal(adminData.summary.totalAvailableSeats > 0, true);
+});
+
+test('POST /api/contact validates optional phone and records enquiries', async () => {
+  const badPhone = await fetch(`${baseUrl}/api/contact`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Priya Nair',
+      email: 'priya@example.in',
+      phone: '123',
+      subject: 'Group tickets',
+      message: 'We would like to book tickets for our college club.',
+    }),
+  });
+  assert.equal(badPhone.status, 400);
+
+  const okRes = await fetch(`${baseUrl}/api/contact`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Priya Nair',
+      email: 'priya@example.in',
+      phone: '+91 98765 43210',
+      subject: 'Group tickets',
+      message: 'We would like to book tickets for our college club.',
+    }),
+  });
+  assert.equal(okRes.status, 201);
+  assert.equal(store.enquiries.length, 1);
+  assert.equal(store.enquiries[0].phone, '+919876543210');
+});
