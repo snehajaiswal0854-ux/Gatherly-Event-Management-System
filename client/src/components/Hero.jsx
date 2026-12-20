@@ -1,6 +1,6 @@
 import { ArrowRightIcon, MapPinIcon, SearchIcon } from './Icons';
 
-const WHATSAPP_NUMBER = (import.meta.env?.VITE_WHATSAPP_NUMBER || '').replace(/[^\d]/g, '');
+const WHATSAPP_NUMBER = (import.meta.env?.VITE_WHATSAPP_NUMBER || '919162545442').replace(/[^\d]/g, '');
 
 export default function Hero({
   searchQuery,
@@ -65,13 +65,23 @@ export default function Hero({
                 </label>
 
                 <input
-                  id="location-search"
-                  type="text"
-                  value={locationQuery}
-                  onChange={(event) => onLocationChange(event.target.value)}
-                  placeholder="Kolkata, Mumbai, Pune..."
-                  className="hero__search-input"
-                />
+  id="location-search"
+  type="text"
+  value={locationQuery}
+  onChange={(event) => onLocationChange(event.target.value)}
+  placeholder="Kolkata, Mumbai, Pune..."
+  list="gatherly-cities"
+  autoComplete="off"
+  className="hero__search-input"
+/>
+
+<datalist id="gatherly-cities">
+  <option value="Kolkata" />
+  <option value="Mumbai" />
+  <option value="Bengaluru" />
+  <option value="Pune" />
+  <option value="Delhi" />
+</datalist>
               </div>
             </div>
 
