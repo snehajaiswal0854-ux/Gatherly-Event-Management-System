@@ -1,4 +1,4 @@
-# Gatherly – India
+# Gatherly – client
 
 A full-stack Event Management System built for discovering curated Indian events, registering seats directly without mandatory account creation, looking up or cancelling bookings with a reference ID, and managing event registrations through a role-protected Event Manager dashboard.
 
