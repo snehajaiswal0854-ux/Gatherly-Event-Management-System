@@ -1,4 +1,14 @@
 import { useEffect, useState } from 'react';
+
+const BOOKING_REFS_KEY = 'gatherly_booking_refs';
+
+const getSavedBookingRefs = () => {
+  try {
+    return JSON.parse(localStorage.getItem(BOOKING_REFS_KEY) || '[]');
+  } catch {
+    return [];
+  }
+};
 import { EMAIL_PATTERN, apiUrl, formatRupees, parsePriceAmount, readApiJson } from '../lib/api';
 
 const formatDateTime = (iso) => {
@@ -62,6 +72,7 @@ export default function Dashboard({
   onNavigate,
 }) {
   const [bookingRef, setBookingRef] = useState(() => initialLookup?.bookingRef || '');
+  const [savedBookingRefs, setSavedBookingRefs] = useState(getSavedBookingRefs);
   const [lookupEmail, setLookupEmail] = useState(() => initialLookup?.email || user?.email || '');
   const [lookupResult, setLookupResult] = useState(null);
   const [lookupBusy, setLookupBusy] = useState(false);
@@ -119,6 +130,14 @@ export default function Dashboard({
       });
       const data = await readApiJson(response, 'Registration lookup');
       setLookupResult(data.booking);
+
+const updatedRefs = [
+  cleanRef,
+  ...getSavedBookingRefs().filter((ref) => ref !== cleanRef),
+].slice(0, 10);
+
+localStorage.setItem(BOOKING_REFS_KEY, JSON.stringify(updatedRefs));
+setSavedBookingRefs(updatedRefs);
     } catch (err) {
       setLookupResult(null);
       setLookupError(err.message);
@@ -212,8 +231,15 @@ export default function Dashboard({
                 value={bookingRef}
                 onChange={(e) => setBookingRef(e.target.value)}
                 placeholder="GI-XXXXXXXXXXXXXX"
+                 list="saved-booking-refs"
+      autoComplete="off"
                 className="auth-form__input"
               />
+              <datalist id="saved-booking-refs">
+  {savedBookingRefs.map((ref) => (
+    <option key={ref} value={ref} />
+  ))}
+</datalist>
             </div>
             <div className="auth-form__group">
               <label htmlFor="lookup-email" className="auth-form__label">Email Address</label>
