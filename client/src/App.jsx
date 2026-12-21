@@ -72,7 +72,7 @@ export default function App() {
   const [locationQuery, setLocationQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
-
+const [selectedEvent, setSelectedEvent] = useState(null);
  const [events, setEvents] = useState(getCachedEvents);
 const [eventsLoading, setEventsLoading] = useState(
   () => getCachedEvents().length === 0
