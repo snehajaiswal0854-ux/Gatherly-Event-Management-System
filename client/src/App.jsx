@@ -48,6 +48,18 @@ const safeReturnTo = (search) => {
   return value;
 };
 
+const getCachedEvents = () => {
+  try {
+    const cached = JSON.parse(
+      localStorage.getItem('gatherly_events_cache') || '[]'
+    );
+    return Array.isArray(cached) ? cached : [];
+  } catch {
+    return [];
+  }
+};
+
+
 export default function App() {
   const [pathname, setPathname] = useState(() => {
     if (window.location.pathname === '/dashboard') {
@@ -61,10 +73,11 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
 
-  const [events, setEvents] = useState([]);
-  const [eventsLoading, setEventsLoading] = useState(true);
-  const [eventsError, setEventsError] = useState('');
-  const [selectedEvent, setSelectedEvent] = useState(null);
+ const [events, setEvents] = useState(getCachedEvents);
+const [eventsLoading, setEventsLoading] = useState(
+  () => getCachedEvents().length === 0
+);
+const [eventsError, setEventsError] = useState('');
 
   const [nearbyBusy, setNearbyBusy] = useState(false);
   const [nearbyStatus, setNearbyStatus] = useState('');
@@ -132,7 +145,12 @@ export default function App() {
         signal,
       });
       const data = await readApiJson(response, 'Event service');
-      setEvents(Array.isArray(data.events) ? data.events.map(normalizeEvent) : []);
+      const freshEvents = Array.isArray(data.events)
+  ? data.events.map(normalizeEvent)
+  : [];
+
+setEvents(freshEvents);
+localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
     } catch (error) {
       if (error.name !== 'AbortError') {
         setEvents([]);
