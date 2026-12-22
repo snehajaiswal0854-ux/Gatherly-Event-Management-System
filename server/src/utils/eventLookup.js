@@ -14,9 +14,11 @@ export function buildEventLookup(eventId) {
 
 /**
  * Computes non-negative remaining seats for an event document.
+ * Seats held by pending payments are counted as unavailable.
  */
 export function computeAvailableSeats(event) {
   const total = Number(event?.totalCapacity ?? 0);
   const booked = Number(event?.bookedSeats ?? 0);
-  return Math.max(0, total - booked);
+  const reserved = Number(event?.reservedSeats ?? 0);
+  return Math.max(0, total - booked - reserved);
 }

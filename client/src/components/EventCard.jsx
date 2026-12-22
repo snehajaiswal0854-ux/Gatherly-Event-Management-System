@@ -10,7 +10,7 @@ export default function EventCard({ event, onViewDetails }) {
           src={event.image}
           alt={event.title}
           className="event-card__image"
-          loading="eager"
+          loading="lazy"
           decoding="async"
         />
         <span className="event-card__category">{event.category}</span>

@@ -1,6 +1,6 @@
 import { ArrowRightIcon, MapPinIcon, SearchIcon } from './Icons';
 
-const WHATSAPP_NUMBER = (import.meta.env?.VITE_WHATSAPP_NUMBER || '919162545442').replace(/[^\d]/g, '');
+const WHATSAPP_NUMBER = (import.meta.env?.VITE_WHATSAPP_NUMBER || '').replace(/[^\d]/g, '');
 
 export default function Hero({
   searchQuery,

@@ -30,7 +30,7 @@ export default function Navbar({ user, onLogout, onNavigate }) {
   const accountActions = (mobile = false) => (
     user ? (
       <>
-        {routeLink('/my-events', 'My Events', 'navbar__my-events', mobile)}
+        {routeLink('/my-bookings', 'My Bookings', 'navbar__my-events', mobile)}
         {user.role === 'admin' && routeLink('/admin', 'Manager', mobile ? 'btn--outline' : 'navbar__signin', mobile)}
         <button
           type="button"
@@ -45,8 +45,9 @@ export default function Navbar({ user, onLogout, onNavigate }) {
       </>
     ) : (
       <>
-        {routeLink('/my-events', 'My Events', 'navbar__my-events', mobile)}
-        
+        {routeLink('/my-bookings', 'My Bookings', 'navbar__my-events', mobile)}
+        {routeLink('/login', 'Sign In', mobile ? 'btn--outline' : 'navbar__signin', mobile)}
+        {routeLink('/register', 'Sign Up', mobile ? 'btn--primary' : 'navbar__signup', mobile)}
       </>
     )
   );

@@ -40,7 +40,11 @@ const normalizeEvent = (event, index) => {
   };
 };
 
-const authModeForPath = (path) => (path === '/signup' ? 'signup' : path === '/login' ? 'login' : null);
+const authModeForPath = (path) => {
+  if (path === '/login') return 'login';
+  if (path === '/register' || path === '/signup') return 'register';
+  return null;
+};
 
 const safeReturnTo = (search) => {
   const value = new URLSearchParams(search).get('returnTo');
@@ -57,6 +61,77 @@ const getCachedEvents = () => {
   } catch {
     return [];
   }
+};
+
+const EVENTS_ETAG_KEY = 'gatherly_events_etag';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const isTransientError = (error) =>
+  (typeof error?.status === 'number' && error.status >= 500) ||
+  error?.name === 'TypeError' ||
+  error?.name === 'TimeoutError';
+
+const getCachedEventsEtag = () => {
+  try {
+    return localStorage.getItem(EVENTS_ETAG_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+let eventsRequestPromise = null;
+const fetchEventsFromApi = () => {
+  if (!eventsRequestPromise) {
+    eventsRequestPromise = (async () => {
+      let lastError;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const headers = { Accept: 'application/json' };
+          const etag = getCachedEventsEtag();
+          if (etag) headers['If-None-Match'] = etag;
+          const response = await fetch(apiUrl('/api/events'), {
+            headers,
+            cache: 'no-store',
+            signal: AbortSignal.timeout(10000),
+          });
+          if (response.status === 304) return { notModified: true };
+          const data = await readApiJson(response, 'Event service');
+          const freshEvents = Array.isArray(data.events) ? data.events.map(normalizeEvent) : [];
+          const nextEtag = response.headers.get('etag') || '';
+          try {
+            localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
+            if (nextEtag) localStorage.setItem(EVENTS_ETAG_KEY, nextEtag);
+          } catch {
+            // Keep going when browser storage is unavailable.
+          }
+          return { notModified: false, events: freshEvents };
+        } catch (error) {
+          lastError = error;
+          if (!isTransientError(error) || attempt === 2) break;
+          await sleep(400 * (attempt + 1));
+        }
+      }
+      throw lastError;
+    })().finally(() => {
+      eventsRequestPromise = null;
+    });
+  }
+  return eventsRequestPromise;
+};
+
+let sessionRequestPromise = null;
+const fetchSessionUser = () => {
+  if (!sessionRequestPromise) {
+    sessionRequestPromise = fetch(apiUrl('/api/auth/me'), { credentials: 'include', signal: AbortSignal.timeout(7000) })
+      .then(async (response) => {
+        if (response.status === 401) return null;
+        const data = await readApiJson(response, 'Session service');
+        return data?.user || null;
+      })
+      .finally(() => {
+        sessionRequestPromise = null;
+      });
+  }
+  return sessionRequestPromise;
 };
 
 
@@ -120,13 +195,9 @@ const [eventsError, setEventsError] = useState('');
 
   useEffect(() => {
     let active = true;
-    fetch(apiUrl('/api/auth/me'), { credentials: 'include', signal: AbortSignal.timeout(7000) })
-      .then(async (response) => {
-        if (response.status === 401) return null;
-        return readApiJson(response, 'Session service');
-      })
-      .then((data) => {
-        if (active && data?.user) setUser(data.user);
+    fetchSessionUser()
+      .then((sessionUser) => {
+        if (active && sessionUser) setUser(sessionUser);
       })
       .catch(() => {})
       .finally(() => {
@@ -135,26 +206,20 @@ const [eventsError, setEventsError] = useState('');
     return () => { active = false; };
   }, []);
 
-  const fetchEvents = useCallback(async (signal) => {
-    setEventsLoading(true);
-    setEventsError('');
+  const fetchEvents = useCallback(async ({ silentStart = false, surfaceError = false } = {}) => {
+    if (!silentStart) {
+      setEventsLoading(true);
+      setEventsError('');
+    }
     try {
-      const response = await fetch(apiUrl('/api/events'), {
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-        signal,
-      });
-      const data = await readApiJson(response, 'Event service');
-      const freshEvents = Array.isArray(data.events)
-  ? data.events.map(normalizeEvent)
-  : [];
-
-setEvents(freshEvents);
-localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
+      const result = await fetchEventsFromApi();
+      if (!result.notModified) setEvents(result.events);
+      setEventsError('');
     } catch (error) {
-      if (error.name !== 'AbortError') {
-        setEvents([]);
+      const hasCachedEvents = getCachedEvents().length > 0;
+      if (surfaceError || !hasCachedEvents) {
         setEventsError(error.message);
+        if (!hasCachedEvents) setEvents([]);
       }
     } finally {
       setEventsLoading(false);
@@ -162,28 +227,11 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch(apiUrl('/api/events'), {
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then((response) => readApiJson(response, 'Event service'))
-      .then((data) => {
-        setEvents(Array.isArray(data.events) ? data.events.map(normalizeEvent) : []);
-        setEventsError('');
-      })
-      .catch((error) => {
-        if (error.name !== 'AbortError') {
-          setEvents([]);
-          setEventsError(error.message);
-        }
-      })
-      .finally(() => {
-        setEventsLoading(false);
-      });
-    return () => controller.abort();
-  }, []);
+    const timer = setTimeout(() => {
+      void fetchEvents({ silentStart: true });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchEvents]);
 
   const updateEventSeats = useCallback((eventId, availableSeats) => {
     if (typeof availableSeats !== 'number' || !Number.isFinite(availableSeats)) return;
@@ -268,7 +316,7 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
     } else if (returnTo) {
       navigate(returnTo, true);
     } else {
-      navigate('/my-events', true);
+      navigate('/my-bookings', true);
     }
   };
 
@@ -298,7 +346,7 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
       return <ContactPage onBack={() => navigate('/')} />;
     }
 
-    if (pathname === '/my-events') {
+    if (pathname === '/my-events' || pathname === '/my-bookings' || pathname === '/dashboard') {
       return (
         <Dashboard
           key={lookupPrefill?.bookingRef || 'my-events'}
@@ -320,7 +368,8 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
         return (
           <AuthModal
             mode="login"
-            intentMessage="Sign in with your authorized Event Manager account to view your account details."
+            intentMessage="Sign in to view your account details and bookings."
+            onSwitchMode={() => navigate('/register')}
             onClose={() => navigate('/')}
             onAuthenticated={(nextUser) => {
               setUser(nextUser);
@@ -339,8 +388,8 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
               <p className="dashboard__email" style={{ marginTop: 0 }}>Email: {user.email}</p>
               <p className="dashboard__email" style={{ marginTop: 0 }}>Role: {user.role === 'admin' ? 'Event Manager' : 'Member'}</p>
               <div className="dashboard__actions">
-                <button type="button" className="btn btn--primary" onClick={() => navigate('/my-events')}>
-                  View My Events
+                <button type="button" className="btn btn--primary" onClick={() => navigate('/my-bookings')}>
+                  View My Bookings
                 </button>
                 {user.role === 'admin' && (
                   <button type="button" className="btn btn--outline" onClick={() => navigate('/admin')}>
@@ -362,6 +411,7 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
         return (
           <AuthModal
             mode="login"
+            intentMessage="Sign in with your authorized Event Manager credentials to open the manager dashboard."
             onClose={() => navigate('/')}
             onAuthenticated={handleAuthenticated}
           />
@@ -386,7 +436,7 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
       return (
         <AdminDashboard
           user={user}
-          onEventsRefresh={() => void fetchEvents()}
+          onEventsRefresh={() => void fetchEvents({ surfaceError: true })}
           onNavigate={navigate}
         />
       );
@@ -395,7 +445,8 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
    if (authMode) {
       return (
         <AuthModal
-          mode="login"
+          mode={authMode}
+          onSwitchMode={(nextMode) => navigate(nextMode === 'register' ? '/register' : '/login')}
           onClose={() => navigate('/')}
           onAuthenticated={handleAuthenticated}
         />
@@ -522,7 +573,7 @@ localStorage.setItem('gatherly_events_cache', JSON.stringify(freshEvents));
       onRegistrationSuccess={updateEventSeats}
       onOpenMyEvents={(bookingRef, email) => {
         setLookupPrefill({ bookingRef, email });
-        navigate('/my-events');
+        navigate('/my-bookings');
       }}
     />
 

@@ -125,8 +125,11 @@ before(async () => {
     const ev = store.events.find((e) => store.matchesEventLookup(e, filter));
     if (!ev) return null;
     if (filter.$expr?.$lte) {
-      const inc = filter.$expr.$lte[0].$add[1];
-      if (ev.bookedSeats + inc > ev.totalCapacity) return null;
+      const addExpr = filter.$expr.$lte[0].$add;
+      const inc = addExpr[addExpr.length - 1];
+      const usesReserved = addExpr.some((part) => part && typeof part === 'object' && part.$ifNull);
+      const reserved = usesReserved ? (ev.reservedSeats || 0) : 0;
+      if ((ev.bookedSeats || 0) + reserved + inc > ev.totalCapacity) return null;
     }
     if (filter.bookedSeats?.$gte !== undefined && ev.bookedSeats < filter.bookedSeats.$gte) {
       return null;
@@ -296,19 +299,54 @@ test('health, seedEvents, GET /api/events and GET /api/events/:id work', async (
 });
 
 test('direct guest event registration, validation, idempotency, overbooking, lookup, and cancellation work without login', async () => {
+  store.events.push({
+    _id: newObjectId(),
+    id: 'evt-free',
+    title: 'Free Community Open House',
+    category: 'Workshops',
+    date: '10 Mar 2027 · 11:00 AM',
+    startDate: new Date('2027-03-10T11:00:00+05:30'),
+    location: 'Kolkata',
+    venue: 'Gatherly Community Hall',
+    price: 0,
+    image: '/images/india-workshop.jpg',
+    description: 'A free community meetup.',
+    host: 'Gatherly India',
+    popularityScore: 50,
+    totalCapacity: 20,
+    bookedSeats: 0,
+    reservedSeats: 0,
+    published: true,
+  });
+
   const badRes = await fetch(`${baseUrl}/api/bookings`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-    body: JSON.stringify({ eventId: 'evt-05', fullName: 'A', email: 'bad', mobileNumber: '123', quantity: 2 }),
+    body: JSON.stringify({ eventId: 'evt-free', fullName: 'A', email: 'bad', mobileNumber: '123', quantity: 2 }),
   });
   assert.equal(badRes.status, 400);
+
+  // Paid events cannot be confirmed without completing the payment step.
+  const paidDirectRes = await fetch(`${baseUrl}/api/bookings`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+    body: JSON.stringify({
+      eventId: 'evt-05',
+      fullName: 'Rohan Kulkarni',
+      email: 'rohan@example.in',
+      mobileNumber: '9876543210',
+      quantity: 1,
+    }),
+  });
+  assert.equal(paidDirectRes.status, 402);
+  assert.equal((await paidDirectRes.json()).code, 'PAYMENT_REQUIRED');
 
   const idemKey = crypto.randomUUID();
   const bookRes = await fetch(`${baseUrl}/api/bookings`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'Idempotency-Key': idemKey },
     body: JSON.stringify({
-      eventId: 'evt-05',
+      eventId: 'evt-free',
       fullName: 'Rohan Kulkarni',
       email: 'rohan@example.in',
       mobileNumber: '9876543210',
@@ -317,16 +355,19 @@ test('direct guest event registration, validation, idempotency, overbooking, loo
   });
   assert.equal(bookRes.status, 201);
   const bookData = await bookRes.json();
-  assert.equal(bookData.availableSeats, 6);
+  assert.equal(bookData.availableSeats, 10);
   assert.equal(bookData.booking.fullName, 'Rohan Kulkarni');
   assert.match(bookData.booking.bookingRef, /^GI-/);
+  assert.match(bookData.booking.registrationId, /^REG-/);
+  assert.equal(bookData.booking.paymentStatus, 'not_required');
+  assert.equal(bookData.booking.totalAmount, 0);
 
   // Duplicate retry does not double-book.
   const retryRes = await fetch(`${baseUrl}/api/bookings`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'Idempotency-Key': idemKey },
     body: JSON.stringify({
-      eventId: 'evt-05',
+      eventId: 'evt-free',
       fullName: 'Rohan Kulkarni',
       email: 'rohan@example.in',
       mobileNumber: '9876543210',
@@ -334,18 +375,18 @@ test('direct guest event registration, validation, idempotency, overbooking, loo
     }),
   });
   assert.equal(retryRes.status, 200);
-  assert.equal((await retryRes.json()).availableSeats, 6);
+  assert.equal((await retryRes.json()).availableSeats, 10);
 
   // Overbooking rejected.
   const overbookRes = await fetch(`${baseUrl}/api/bookings`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
     body: JSON.stringify({
-      eventId: 'evt-05',
+      eventId: 'evt-free',
       fullName: 'Meera Iyer',
       email: 'meera@example.in',
       mobileNumber: '+91 98765 00001',
-      quantity: 7,
+      quantity: 11,
     }),
   });
   assert.equal(overbookRes.status, 409);
@@ -364,7 +405,20 @@ test('direct guest event registration, validation, idempotency, overbooking, loo
     body: JSON.stringify({ bookingRef: bookData.booking.bookingRef, email: 'rohan@example.in' }),
   });
   assert.equal(okLookup.status, 200);
-  assert.equal((await okLookup.json()).booking.quantity, 10);
+  const lookupData = await okLookup.json();
+  assert.equal(lookupData.booking.quantity, 10);
+  assert.match(lookupData.booking.registrationId, /^REG-/);
+  assert.equal(lookupData.booking.paymentStatus, 'not_required');
+
+  const ticketRes = await fetch(`${baseUrl}/api/bookings/ticket`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ bookingRef: bookData.booking.bookingRef, email: 'rohan@example.in' }),
+  });
+  assert.equal(ticketRes.status, 200);
+  assert.match(ticketRes.headers.get('content-type') || '', /application\/pdf/);
+  const ticketBytes = Buffer.from(await ticketRes.arrayBuffer());
+  assert.equal(ticketBytes.subarray(0, 4).toString(), '%PDF');
 
   // Guest cancel restores seats; second cancel returns 404.
   const cancelRes = await fetch(`${baseUrl}/api/bookings/cancel`, {
@@ -375,7 +429,7 @@ test('direct guest event registration, validation, idempotency, overbooking, loo
   assert.equal(cancelRes.status, 200);
   const cancelData = await cancelRes.json();
   assert.equal(cancelData.booking.status, 'cancelled');
-  assert.equal(cancelData.availableSeats, 16);
+  assert.equal(cancelData.availableSeats, 20);
 
   const secondCancel = await fetch(`${baseUrl}/api/bookings/cancel`, {
     method: 'POST',
@@ -398,13 +452,14 @@ test('auth and protected manager/admin endpoints enforce roles and return regist
   });
   assert.equal(badMgrLogin.status, 401);
 
-  // Non-admin account rejected from manager sign-in with 403.
+  // Regular user sign-in succeeds with the member role.
   const nonAdminLogin = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'aarav@example.in', password: 'UserPass123!' }),
   });
-  assert.equal(nonAdminLogin.status, 403);
+  assert.equal(nonAdminLogin.status, 200);
+  assert.equal((await nonAdminLogin.json()).user.role, 'user');
 
   // Regular user session blocked from admin route with 403.
   const regularUser = store.users.find((u) => u.email === 'aarav@example.in');
@@ -433,13 +488,15 @@ test('auth and protected manager/admin endpoints enforce roles and return regist
   assert.equal(meRes.status, 200);
   assert.equal((await meRes.json()).user.email, 'manager@gatherly.test');
 
-  const adminList = await fetch(`${baseUrl}/api/admin/registrations?eventId=evt-05`, {
+  const adminList = await fetch(`${baseUrl}/api/admin/registrations?eventId=evt-free`, {
     headers: { cookie: mgrCookie },
   });
   assert.equal(adminList.status, 200);
   const adminData = await adminList.json();
   assert.equal(adminData.registrations.length, 1);
   assert.equal(adminData.registrations[0].mobileNumber, '9876543210');
+  assert.match(adminData.registrations[0].registrationId, /^REG-/);
+  assert.equal(adminData.registrations[0].paymentStatus, 'not_required');
   assert.equal(adminData.summary.totalAvailableSeats > 0, true);
 
   const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {

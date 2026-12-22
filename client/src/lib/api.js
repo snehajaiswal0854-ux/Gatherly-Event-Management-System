@@ -33,6 +33,35 @@ export function parsePriceAmount(value) {
   return Number.isFinite(amount) ? amount : 0;
 }
 
+export function isTransientApiError(error) {
+  return (
+    (typeof error?.status === 'number' && [502, 503, 504].includes(error.status)) ||
+    error?.name === 'TypeError' ||
+    error?.name === 'TimeoutError'
+  );
+}
+
+export async function fetchApiJsonWithRetry(
+  url,
+  options = {},
+  serviceName = 'Gatherly service',
+  { attempts = 3, timeoutMs = 8000 } = {}
+) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const { signal: _ignoredSignal, ...fetchOptions } = options;
+      const response = await fetch(url, { ...fetchOptions, signal: AbortSignal.timeout(timeoutMs) });
+      return await readApiJson(response, serviceName);
+    } catch (error) {
+      lastError = error;
+      if (!isTransientApiError(error) || attempt === attempts - 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 export async function readApiJson(response, serviceName = 'Gatherly service') {
   const contentType = response.headers.get('content-type') || '';
   const body = await response.text();
@@ -50,7 +79,9 @@ export async function readApiJson(response, serviceName = 'Gatherly service') {
   }
 
   if (!response.ok) {
-    throw new Error(data?.error || data?.message || `${serviceName} returned HTTP ${response.status}.`);
+    const error = new Error(data?.error || data?.message || `${serviceName} returned HTTP ${response.status}.`);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }

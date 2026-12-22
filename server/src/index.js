@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import app from './app.js';
+import { getPaymentConfig } from './services/payments/paymentConfig.js';
+import { startCheckoutExpiryWorker } from './services/payments/checkoutService.js';
 
 const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.env');
 dotenv.config({ path: envPath });
@@ -24,7 +26,11 @@ if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
   console.warn('Event Manager credentials are not configured (set ADMIN_EMAIL and ADMIN_PASSWORD in server/.env to enable /admin login).');
 }
 
-const port = Number(process.env.PORT || 5000);
+const paymentConfig = getPaymentConfig();
+console.log(`Simulated payment processor active. No real money is collected or refunded. Refund policy: ${paymentConfig.refundPolicyDays} calendar days.`);
+
+const configuredPort = Number(process.env.PORT);
+const port = Number.isInteger(configuredPort) && configuredPort > 0 ? configuredPort : 5000;
 let reconnectTimer = null;
 let connecting = false;
 
@@ -61,21 +67,27 @@ mongoose.connection.on('disconnected', () => {
   scheduleReconnect();
 });
 
-const connected = await connectDatabase();
-if (!connected) {
-  console.warn(`Starting Gatherly API on port ${port} in degraded mode; /api/health will report database: disconnected until MongoDB is reachable.`);
-  scheduleReconnect();
-}
-
+// Start listening immediately. Routes return a JSON 503 while MongoDB connects,
+// so clients do not get an empty proxy 502 because nothing is listening yet.
 const server = app.listen(port, () => console.log(`Gatherly API listening on ${port}`));
+const checkoutExpiryTimer = startCheckoutExpiryWorker(60_000);
 
 server.on('error', (error) => {
   console.error(`API server failed to listen on port ${port} (${error.code || error.message}).`);
   process.exit(1);
 });
 
+void (async () => {
+  const connected = await connectDatabase();
+  if (!connected) {
+    console.warn('API is running in degraded mode; /api/health will report database: disconnected until MongoDB is reachable.');
+    scheduleReconnect();
+  }
+})();
+
 const shutdown = async () => {
   if (reconnectTimer) clearInterval(reconnectTimer);
+  if (checkoutExpiryTimer) clearInterval(checkoutExpiryTimer);
   server.close(async () => {
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect().catch(() => {});

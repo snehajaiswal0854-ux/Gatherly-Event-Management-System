@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import crypto from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import Booking from '../models/Booking.js';
 import Event from '../models/Event.js';
 import { optionalAuth, requireAuth } from '../middleware/requireAuth.js';
 import { requireDatabase } from '../middleware/requireDatabase.js';
 import { buildEventLookup, computeAvailableSeats } from '../utils/eventLookup.js';
+import { invalidateEventsCache } from '../utils/eventsCache.js';
+import { generateBookingRef, generateRegistrationId } from '../utils/bookingIds.js';
 import {
   EMAIL_REGEX,
   cancelBookingAndRestoreSeats,
@@ -14,6 +15,7 @@ import {
   normalizeMobileNumber,
   serializeBookingRecord,
 } from '../utils/bookingHelpers.js';
+import { generateTicketPdf } from '../services/tickets/ticketPdf.js';
 
 const router = Router();
 router.use(requireDatabase('Booking database is unavailable. Please try again shortly.'));
@@ -68,18 +70,35 @@ router.post('/', bookingCreateLimit, optionalAuth, async (req, res, next) => {
     }
 
     const lookup = buildEventLookup(eventId);
+    const eventFilter = { published: true, ...lookup };
+    const eventSnapshot = await Event.findOne(eventFilter).lean();
+    if (!eventSnapshot) {
+      return res.status(404).json({ error: 'Event not found.' });
+    }
+    if (Number(eventSnapshot.price) > 0) {
+      return res.status(402).json({
+        error: 'Complete the payment step to confirm this booking.',
+        code: 'PAYMENT_REQUIRED',
+      });
+    }
+
     const event = await Event.findOneAndUpdate(
       {
-        published: true,
-        ...lookup,
-        $expr: { $lte: [{ $add: ['$bookedSeats', quantity] }, '$totalCapacity'] },
+        ...eventFilter,
+        price: { $lte: 0 },
+        $expr: {
+          $lte: [
+            { $add: ['$bookedSeats', { $ifNull: ['$reservedSeats', 0] }, quantity] },
+            '$totalCapacity',
+          ],
+        },
       },
       { $inc: { bookedSeats: quantity } },
       { new: true }
     );
 
     if (!event) {
-      const exists = await Event.exists({ published: true, ...lookup });
+      const exists = await Event.exists(eventFilter);
       return res.status(exists ? 409 : 404).json({
         error: exists ? 'There are not enough seats available.' : 'Event not found.',
       });
@@ -93,10 +112,18 @@ router.post('/', bookingCreateLimit, optionalAuth, async (req, res, next) => {
         email,
         mobileNumber,
         quantity,
-        bookingRef: `GI-${crypto.randomBytes(7).toString('hex').toUpperCase()}`,
+        status: 'confirmed',
+        bookingRef: generateBookingRef(),
+        registrationId: generateRegistrationId(),
         idempotencyKey: key,
+        paymentStatus: 'not_required',
+        paymentMode: 'no_payment',
+        unitAmount: 0,
+        totalAmount: 0,
+        currency: 'INR',
       });
 
+      invalidateEventsCache();
       const bookingWithEvent = { ...(booking.toObject ? booking.toObject() : booking), event };
       return res.status(201).json({
         booking: serializeBookingRecord(bookingWithEvent, true),
@@ -107,6 +134,7 @@ router.post('/', bookingCreateLimit, optionalAuth, async (req, res, next) => {
         { _id: event._id, bookedSeats: { $gte: quantity } },
         { $inc: { bookedSeats: -quantity } }
       ).catch(() => {});
+      invalidateEventsCache();
 
       if (createError.code === 11000) {
         const duplicateBooking = await Booking.findOne({ email, idempotencyKey: key }).populate('event').lean();
@@ -143,6 +171,34 @@ router.post('/lookup', lookupLimit, async (req, res, next) => {
   }
 });
 
+router.post('/ticket', lookupLimit, async (req, res, next) => {
+  const bookingRef = typeof req.body?.bookingRef === 'string' ? req.body.bookingRef.trim().toUpperCase() : '';
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (!/^GI-[A-F0-9]{6,20}$/.test(bookingRef) || !EMAIL_REGEX.test(email)) {
+    return res.status(400).json({ error: 'Enter a valid booking reference ID and email address.' });
+  }
+
+  try {
+    const booking = await Booking.findOne({ bookingRef, email }).populate('event').lean();
+    if (!booking) {
+      return res.status(404).json({ error: 'No booking found for that reference ID and email address.' });
+    }
+    if (booking.status !== 'confirmed') {
+      return res.status(409).json({ error: 'A ticket is available only for a confirmed booking.' });
+    }
+    const pdf = await generateTicketPdf(serializeBookingRecord(booking, true));
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="Gatherly-Ticket-${bookingRef}.pdf"`,
+      'Content-Length': pdf.length,
+      'Cache-Control': 'no-store',
+    });
+    return res.send(pdf);
+  } catch (e) {
+    return next(e);
+  }
+});
+
 router.post('/cancel', lookupLimit, async (req, res, next) => {
   const bookingRef = typeof req.body?.bookingRef === 'string' ? req.body.bookingRef.trim().toUpperCase() : '';
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
@@ -155,9 +211,11 @@ router.post('/cancel', lookupLimit, async (req, res, next) => {
     if (!cancelled) {
       return res.status(404).json({ error: 'Registration was not found or is already cancelled.' });
     }
+    invalidateEventsCache();
     return res.json({
-      booking: serializeBookingRecord({ ...(cancelled.booking.toObject ? cancelled.booking.toObject() : cancelled.booking), event: cancelled.event }, true),
+      booking: serializeBookingRecord({ ...cancelled.booking, event: cancelled.event }, true),
       availableSeats: cancelled.availableSeats,
+      refund: cancelled.refund,
     });
   } catch (e) {
     return next(e);
@@ -191,13 +249,11 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
     if (!cancelled) {
       return res.status(404).json({ error: 'Booking was not found or is already cancelled.' });
     }
+    invalidateEventsCache();
     return res.json({
-      booking: {
-        id: cancelled.booking._id,
-        bookingRef: cancelled.booking.bookingRef,
-        status: cancelled.booking.status,
-      },
+      booking: serializeBookingRecord({ ...cancelled.booking, event: cancelled.event }, true),
       availableSeats: cancelled.availableSeats,
+      refund: cancelled.refund,
     });
   } catch (e) {
     return next(e);

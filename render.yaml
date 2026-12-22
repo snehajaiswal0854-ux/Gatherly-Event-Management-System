@@ -26,6 +26,10 @@ services:
         sync: false
       - key: ADMIN_NAME
         value: Event Manager
+      - key: CHECKOUT_HOLD_MINUTES
+        value: 10
+      - key: REFUND_POLICY_DAYS
+        value: 7
 
   - type: web
     name: gatherly-client
