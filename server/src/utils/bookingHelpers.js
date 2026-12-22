@@ -6,6 +6,43 @@ import { paymentStatusLabel, refundStatusLabel } from './paymentHelpers.js';
 import { startDemoRefundForBooking } from '../services/payments/refundService.js';
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const CANCELLATION_WINDOW_HOURS = 24;
+export const CANCELLATION_WINDOW_MS = CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000;
+
+export function getCancellationDeadline(booking) {
+  if (!booking?.createdAt) return null;
+  const created = new Date(booking.createdAt);
+  return Number.isNaN(created.getTime()) ? null : new Date(created.getTime() + CANCELLATION_WINDOW_MS);
+}
+
+export function canCancelWithinWindow(booking, now = new Date()) {
+  const deadline = getCancellationDeadline(booking);
+  return Boolean(deadline && now.getTime() <= deadline.getTime());
+}
+
+export function getCancellationFailure(result) {
+  if (result?.reason === 'window_expired') {
+    return {
+      status: 403,
+      code: 'CANCELLATION_WINDOW_EXPIRED',
+      error: `Cancellation period has expired. A booking can be cancelled only within ${CANCELLATION_WINDOW_HOURS} hours after it was created.`,
+      cancellationWindowHours: CANCELLATION_WINDOW_HOURS,
+      cancellationDeadline: result.cancellationDeadline || null,
+    };
+  }
+  if (result?.reason === 'already_cancelled') {
+    return {
+      status: 409,
+      code: 'ALREADY_CANCELLED',
+      error: 'This booking is already cancelled and cannot be cancelled again.',
+    };
+  }
+  return {
+    status: 404,
+    code: 'NOT_FOUND',
+    error: 'Registration was not found or is already cancelled.',
+  };
+}
 
 export function normalizeMobileNumber(value) {
   if (typeof value !== 'string') return '';
@@ -65,6 +102,10 @@ export function serializeBookingRecord(booking, includeRegistrantDetails = false
     : (refundStatus === 'refund_initiated' || refundStatus === 'refund_processing' || refundStatus === 'refund_completed'
       ? (totalAmountPaise || 0)
       : 0);
+  const cancellationDeadline = getCancellationDeadline(booking);
+  const canCancel = booking.status === 'confirmed'
+    && Boolean(cancellationDeadline)
+    && Date.now() <= cancellationDeadline.getTime();
 
   return {
     id: booking._id,
@@ -92,6 +133,12 @@ export function serializeBookingRecord(booking, includeRegistrantDetails = false
     refundExpectedDate: booking.refundExpectedDate || null,
     refundCompletedDate: booking.refundCompletedDate || null,
     refundPolicyDays: booking.refundPolicyDays ?? null,
+    refundReason: booking.refundReason || '',
+    cancellationWindowHours: CANCELLATION_WINDOW_HOURS,
+    cancellationDeadline: cancellationDeadline ? cancellationDeadline.toISOString() : null,
+    canCancel,
+    cancellationWindowExpired: booking.status === 'confirmed' && Boolean(cancellationDeadline) && !canCancel,
+    hiddenFromMyBookings: Boolean(booking.hiddenFromMyBookings),
     refund: {
       status: refundStatus,
       label: refundStatusLabel(refundStatus),
@@ -100,6 +147,7 @@ export function serializeBookingRecord(booking, includeRegistrantDetails = false
       expectedRefundDate: booking.refundExpectedDate || null,
       completedDate: booking.refundCompletedDate || null,
       policyDays: booking.refundPolicyDays ?? null,
+      reason: booking.refundReason || '',
       simulated: true,
     },
     createdAt: booking.createdAt,
@@ -117,12 +165,33 @@ export function serializeBookingRecord(booking, includeRegistrantDetails = false
  * and records a simulated demo refund (or refund eligibility status).
  */
 export async function cancelBookingAndRestoreSeats(filter) {
+  const existing = await Booking.findOne(filter).lean();
+  if (!existing) return { ok: false, reason: 'not_found' };
+  if (existing.status !== 'confirmed') return { ok: false, reason: 'already_cancelled' };
+
+  const now = new Date();
+  const deadline = getCancellationDeadline(existing);
+  if (!deadline || now.getTime() > deadline.getTime()) {
+    return {
+      ok: false,
+      reason: 'window_expired',
+      cancellationDeadline: deadline ? deadline.toISOString() : null,
+    };
+  }
+
   const booking = await Booking.findOneAndUpdate(
     { ...filter, status: 'confirmed' },
     { $set: { status: 'cancelled' } },
     { new: true }
   );
-  if (!booking) return null;
+  if (!booking) {
+    const latest = await Booking.findOne(filter).lean();
+    if (latest?.status === 'cancelled') return { ok: false, reason: 'already_cancelled' };
+    if (latest && !canCancelWithinWindow(latest, now)) {
+      return { ok: false, reason: 'window_expired', cancellationDeadline: deadline ? deadline.toISOString() : null };
+    }
+    return { ok: false, reason: 'not_found' };
+  }
 
   let event;
   try {
@@ -147,10 +216,11 @@ export async function cancelBookingAndRestoreSeats(filter) {
     ...(refund?.paymentStatus ? { paymentStatus: refund.paymentStatus } : {}),
     refundStatus: refund?.status,
     refundAmount: refund?.amountPaise,
+    refundReason: refund?.reason || '',
     cancellationDate: refund?.cancellationDate,
     refundExpectedDate: refund?.expectedRefundDate,
     refundPolicyDays: refund?.policyDays,
   };
 
-  return { booking: finalBooking, event, availableSeats: computeAvailableSeats(event), refund };
+  return { ok: true, booking: finalBooking, event, availableSeats: computeAvailableSeats(event), refund };
 }

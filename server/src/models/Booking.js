@@ -54,6 +54,9 @@ const schema = new mongoose.Schema({
   refundExpectedDate: Date,
   refundCompletedDate: Date,
   refundPolicyDays: { type: Number, min: 0 },
+  refundReason: { type: String, trim: true, default: '' },
+  hiddenFromMyBookings: { type: Boolean, default: false, index: true },
+  removedFromMyBookingsAt: Date,
 }, { timestamps: true });
 
 schema.index({ email: 1, idempotencyKey: 1 }, { unique: true });

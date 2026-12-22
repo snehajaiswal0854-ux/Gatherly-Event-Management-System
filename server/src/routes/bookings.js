@@ -11,6 +11,7 @@ import { generateBookingRef, generateRegistrationId } from '../utils/bookingIds.
 import {
   EMAIL_REGEX,
   cancelBookingAndRestoreSeats,
+  getCancellationFailure,
   isValidMobileNumber,
   normalizeMobileNumber,
   serializeBookingRecord,
@@ -208,8 +209,14 @@ router.post('/cancel', lookupLimit, async (req, res, next) => {
 
   try {
     const cancelled = await cancelBookingAndRestoreSeats({ bookingRef, email });
-    if (!cancelled) {
-      return res.status(404).json({ error: 'Registration was not found or is already cancelled.' });
+    if (!cancelled.ok) {
+      const failure = getCancellationFailure(cancelled);
+      return res.status(failure.status).json({
+        error: failure.error,
+        code: failure.code,
+        ...(failure.cancellationWindowHours ? { cancellationWindowHours: failure.cancellationWindowHours } : {}),
+        ...(failure.cancellationDeadline ? { cancellationDeadline: failure.cancellationDeadline } : {}),
+      });
     }
     invalidateEventsCache();
     return res.json({
@@ -226,6 +233,7 @@ router.get('/mine', requireAuth, async (req, res, next) => {
   try {
     const bookings = await Booking.find({
       $or: [{ user: req.user._id }, { email: req.user.email }],
+      hiddenFromMyBookings: { $ne: true },
     }).populate('event').sort({ createdAt: -1 }).lean();
 
     res.json({
@@ -246,8 +254,14 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
       _id: req.params.id,
       $or: [{ user: req.user._id }, { email: req.user.email }],
     });
-    if (!cancelled) {
-      return res.status(404).json({ error: 'Booking was not found or is already cancelled.' });
+    if (!cancelled.ok) {
+      const failure = getCancellationFailure(cancelled);
+      return res.status(failure.status).json({
+        error: cancellationFailureMessage(failure, 'Booking'),
+        code: failure.code,
+        ...(failure.cancellationWindowHours ? { cancellationWindowHours: failure.cancellationWindowHours } : {}),
+        ...(failure.cancellationDeadline ? { cancellationDeadline: failure.cancellationDeadline } : {}),
+      });
     }
     invalidateEventsCache();
     return res.json({
@@ -259,5 +273,46 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
     return next(e);
   }
 });
+
+router.patch('/:id/remove', requireAuth, async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(404).json({ error: 'Booking was not found.' });
+  }
+
+  try {
+    const booking = await Booking.findOne({
+      _id: req.params.id,
+      $or: [{ user: req.user._id }, { email: req.user.email }],
+    }).lean();
+    if (!booking) {
+      return res.status(404).json({ error: 'Booking was not found.' });
+    }
+    if (booking.status !== 'cancelled') {
+      return res.status(409).json({
+        error: 'Only cancelled bookings can be removed from My Bookings. Active bookings cannot be removed.',
+        code: 'BOOKING_NOT_CANCELLED',
+      });
+    }
+
+    const updated = await Booking.findOneAndUpdate(
+      { _id: booking._id, status: 'cancelled' },
+      { $set: { hiddenFromMyBookings: true, removedFromMyBookingsAt: new Date() } },
+      { new: true }
+    ).populate('event').lean();
+
+    return res.json({
+      message: 'Booking removed from My Bookings. The booking record, registration ID, payment details and cancellation history are preserved.',
+      booking: serializeBookingRecord(updated, true),
+    });
+  } catch (e) {
+    return next(e);
+  }
+});
+
+function cancellationFailureMessage(failure, subject = 'Registration') {
+  if (failure.code === 'CANCELLATION_WINDOW_EXPIRED') return failure.error;
+  if (failure.code === 'ALREADY_CANCELLED') return 'This booking is already cancelled and cannot be cancelled again.';
+  return `${subject} was not found or is already cancelled.`;
+}
 
 export default router;

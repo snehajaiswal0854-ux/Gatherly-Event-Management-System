@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EMAIL_PATTERN, apiUrl, fetchApiJsonWithRetry, formatRupees, parsePriceAmount, readApiJson } from '../lib/api';
 import {
   CANCELLATION_POLICY,
+  CANCELLATION_WINDOW_HOURS,
+  canCancelBooking,
   downloadPdfBlob,
   fetchTicketPdf,
+  getCancellationDeadline,
   getRefundStatus,
   openPdfBlob,
   paymentMethodLabel,
@@ -46,15 +49,30 @@ const cancellationMessage = (booking, data) => {
   const refund = data.refund;
   if (!refund) return base;
   if (refund.status === 'refund_initiated') {
-    return `${base} Refund of ${formatRupees(refund.amount || 0)} initiated. Expected refund date: ${formatDate(refund.expectedRefundDate)}. Payments and refunds are simulated — no real money is transferred.`;
+    return `${base} Refund Initiated: ${formatRupees(refund.amount || 0)}. Expected refund date: ${formatDate(refund.expectedRefundDate)}. Payments and refunds are simulated — no real money is transferred.`;
   }
   if (refund.status === 'not_applicable') {
-    return `${base} No payment was taken for this booking, so a refund is not applicable.`;
+    return `${base} Refund Not Applicable – Payment Not Completed. No payment was taken for this booking.`;
   }
   if (refund.status === 'refund_not_eligible') {
-    return `${base} This booking is not eligible for a refund.`;
+    return `${base} Refund Not Eligible. ${refund.reason || 'This booking is not eligible for a refund.'}`;
   }
   return base;
+};
+
+const refundAmountFor = (booking) => {
+  if (Number.isFinite(Number(booking.refundAmount))) return Number(booking.refundAmount);
+  if (Number.isFinite(Number(booking.refund?.amount))) return Number(booking.refund.amount);
+  return 0;
+};
+
+const refundReasonFor = (booking) => {
+  if (booking.refundReason) return booking.refundReason;
+  if (booking.refund?.reason) return booking.refund.reason;
+  const status = getRefundStatus(booking);
+  if (status === 'not_applicable') return 'Payment was not completed for this booking, so a refund is not applicable.';
+  if (status === 'refund_not_eligible') return 'This booking is not eligible for a simulated refund.';
+  return '';
 };
 
 function RefundSection({ booking }) {
@@ -69,6 +87,7 @@ function RefundSection({ booking }) {
   const expectedDate = booking.refundExpectedDate || booking.refund?.expectedRefundDate;
   const completedDate = booking.refundCompletedDate || booking.refund?.completedDate;
   const policyDays = booking.refundPolicyDays ?? booking.refund?.policyDays ?? 7;
+  const refundReason = refundReasonFor(booking);
 
   return (
     <div className="auth-confirmation" style={{ marginTop: '16px', marginBottom: 0 }}>
@@ -85,6 +104,7 @@ function RefundSection({ booking }) {
           <div><dt>Refund Completed Date</dt><dd>{formatDate(completedDate || expectedDate)}</dd></div>
         )}
         <div><dt>Refund Status</dt><dd><strong>{refundStatusLabel(refundStatus)}</strong></dd></div>
+        {refundReason && <div><dt>Refund Note</dt><dd>{refundReason}</dd></div>}
       </dl>
       <p className="registration-confirmation__note">
         Refund policy: {policyDays} calendar days for eligible refunds. This is a project demonstration rule, not a real financial guarantee. Payments and refunds are simulated, so no real money is transferred.
@@ -97,15 +117,20 @@ function BookingDetails({
   booking,
   onClose,
   onCancel,
+  onRemove,
   onTicket,
   ticketBusyKey,
+  removingId,
 }) {
   const event = booking.event;
   const isConfirmed = booking.status === 'confirmed';
   const cardKey = booking.id || booking.bookingRef;
   const ticketBusy = ticketBusyKey === cardKey;
+  const removing = removingId === cardKey;
   const unitPrice = Number.isFinite(Number(booking.unitAmount)) ? Number(booking.unitAmount) : parsePriceAmount(event?.price);
   const refundStatus = getRefundStatus(booking);
+  const cancellationAllowed = canCancelBooking(booking);
+  const cancellationDeadline = getCancellationDeadline(booking);
 
   return (
     <section className="dashboard__panel" aria-labelledby="booking-details-heading">
@@ -142,6 +167,11 @@ function BookingDetails({
           This booking is cancelled and cannot be cancelled again. Your original booking and registration IDs are preserved for your records.
         </p>
       )}
+      {isConfirmed && !cancellationAllowed && (
+        <p className="dashboard__notice" style={{ marginTop: '14px' }} role="status">
+          Cancellation period expired{cancellationDeadline ? ` on ${formatDateTime(cancellationDeadline)}` : ''}. A booking can be cancelled only within {CANCELLATION_WINDOW_HOURS} hours after it was created.
+        </p>
+      )}
 
       <div className="registration-confirmation__actions" style={{ marginTop: '18px' }}>
         {isConfirmed && onTicket && (
@@ -165,8 +195,24 @@ function BookingDetails({
           </>
         )}
         {isConfirmed && onCancel && (
-          <button type="button" className="btn btn--ghost" onClick={() => onCancel(booking)}>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={!cancellationAllowed}
+            title={cancellationAllowed ? '' : `Cancellation is allowed only within ${CANCELLATION_WINDOW_HOURS} hours after booking.`}
+            onClick={() => onCancel(booking)}
+          >
             Cancel Booking
+          </button>
+        )}
+        {!isConfirmed && onRemove && !booking.hiddenFromMyBookings && (
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={removing}
+            onClick={() => onRemove(booking)}
+          >
+            {removing ? 'Removing…' : 'Remove from My Bookings'}
           </button>
         )}
         <button type="button" className="btn btn--primary" onClick={onClose}>
@@ -180,8 +226,10 @@ function BookingDetails({
 function RegistrationCard({
   booking,
   onCancel,
+  onRemove,
   onViewDetails,
   cancellingId,
+  removingId,
   onViewEvent,
   onTicket,
   ticketBusyKey,
@@ -192,8 +240,15 @@ function RegistrationCard({
   const totalAmount = Number.isFinite(Number(booking.totalAmount)) ? Number(booking.totalAmount) : unitPrice * booking.quantity;
   const paymentStatus = booking.paymentStatus || 'legacy_unpaid';
   const refundStatus = getRefundStatus(booking);
+  const refundAmount = refundAmountFor(booking);
+  const refundReason = refundReasonFor(booking);
+  const expectedRefundDate = booking.refundExpectedDate || booking.refund?.expectedRefundDate;
+  const completedRefundDate = booking.refundCompletedDate || booking.refund?.completedDate;
+  const cancellationAllowed = canCancelBooking(booking);
+  const cancellationDeadline = getCancellationDeadline(booking);
   const cardKey = booking.id || booking.bookingRef;
   const ticketBusy = ticketBusyKey === cardKey;
+  const removing = removingId === cardKey;
 
   return (
     <article className="booking-item">
@@ -224,7 +279,23 @@ function RegistrationCard({
             {booking.paymentMethod ? `Method: ${paymentMethodLabel(booking.paymentMethod)}` : ''}
           </p>
         )}
-        {!isConfirmed && <p>Refund: {refundStatusLabel(refundStatus)}</p>}
+        {!isConfirmed && (
+          <>
+            <p>Refund Status: {refundStatusLabel(refundStatus)}{refundAmount > 0 ? ` · ${formatRupees(refundAmount)}` : ''}</p>
+            {refundStatus === 'refund_initiated' || refundStatus === 'refund_processing' ? (
+              <p>Expected Refund Date: {formatDate(expectedRefundDate)}</p>
+            ) : null}
+            {refundStatus === 'refund_completed' && (
+              <p>Refund Completed On: {formatDate(completedRefundDate || expectedRefundDate)}</p>
+            )}
+            {refundReason && <p>Refund Note: {refundReason}</p>}
+          </>
+        )}
+        {isConfirmed && !cancellationAllowed && (
+          <p>
+            Cancellation period expired{cancellationDeadline ? ` on ${formatDateTime(cancellationDeadline)}` : ''}. Cancellation is allowed only within {CANCELLATION_WINDOW_HOURS} hours after booking.
+          </p>
+        )}
         <p>Booking date: {formatDateTime(booking.createdAt)}</p>
       </div>
       <div className="booking-item__actions">
@@ -252,10 +323,21 @@ function RegistrationCard({
           <button
             type="button"
             className="btn btn--ghost"
-            disabled={cancellingId === cardKey}
+            disabled={cancellingId === cardKey || !cancellationAllowed}
+            title={cancellationAllowed ? '' : `Cancellation is allowed only within ${CANCELLATION_WINDOW_HOURS} hours after booking.`}
             onClick={() => onCancel(booking)}
           >
             {cancellingId === cardKey ? 'Cancelling…' : 'Cancel Booking'}
+          </button>
+        )}
+        {!isConfirmed && onRemove && !booking.hiddenFromMyBookings && (
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={removing}
+            onClick={() => onRemove(booking)}
+          >
+            {removing ? 'Removing…' : 'Remove from My Bookings'}
           </button>
         )}
       </div>
@@ -284,11 +366,15 @@ export default function Dashboard({
   const [mineReloadToken, setMineReloadToken] = useState(0);
   const [mineError, setMineError] = useState('');
   const [cancellingId, setCancellingId] = useState('');
+  const [removingId, setRemovingId] = useState('');
   const [ticketBusyKey, setTicketBusyKey] = useState('');
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [detailsBooking, setDetailsBooking] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const cancelInFlightRef = useRef(false);
+  const removeInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -382,15 +468,20 @@ export default function Dashboard({
   };
 
   const confirmCancellation = async () => {
-    if (!cancelTarget) return;
+    if (!cancelTarget || cancelInFlightRef.current) return;
     const booking = cancelTarget;
     if (booking.status !== 'confirmed') {
       setCancelTarget(null);
       setActionError('This booking is already cancelled and cannot be cancelled again.');
       return;
     }
+    if (!canCancelBooking(booking)) {
+      setActionError(`Cancellation period has expired. A booking can be cancelled only within ${CANCELLATION_WINDOW_HOURS} hours after it was created.`);
+      return;
+    }
 
     const key = booking.id || booking.bookingRef;
+    cancelInFlightRef.current = true;
     setCancellingId(key);
     setActionError('');
     setActionMessage('');
@@ -418,7 +509,51 @@ export default function Dashboard({
     } catch (err) {
       setActionError(err.message);
     } finally {
+      cancelInFlightRef.current = false;
       setCancellingId('');
+    }
+  };
+
+  const confirmRemoval = async () => {
+    if (!removeTarget || removeInFlightRef.current) return;
+    const booking = removeTarget;
+    if (booking.status !== 'cancelled') {
+      setRemoveTarget(null);
+      setActionError('Only cancelled bookings can be removed from My Bookings. Active bookings cannot be removed.');
+      return;
+    }
+    if (!booking.id) {
+      setRemoveTarget(null);
+      setActionError('Sign in with the booking account to remove this booking from My Bookings.');
+      return;
+    }
+
+    const key = booking.id || booking.bookingRef;
+    removeInFlightRef.current = true;
+    setRemovingId(key);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const response = await fetch(apiUrl(`/api/bookings/${encodeURIComponent(booking.id)}/remove`), {
+        method: 'PATCH',
+        credentials: 'include',
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await readApiJson(response, 'Booking service');
+      const sameBooking = (item) => item && (item.id === booking.id || item.bookingRef === booking.bookingRef);
+      setMyBookings((prev) => prev.filter((item) => !sameBooking(item)));
+      const mergeHidden = (item) => (sameBooking(item)
+        ? { ...item, ...(data.booking || {}), event: data.booking?.event || item.event, hiddenFromMyBookings: true }
+        : item);
+      setLookupResult((prev) => mergeHidden(prev));
+      setDetailsBooking((prev) => mergeHidden(prev));
+      setRemoveTarget(null);
+      setActionMessage(data.message || 'Booking removed from My Bookings. The booking record is preserved.');
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      removeInFlightRef.current = false;
+      setRemovingId('');
     }
   };
 
@@ -469,41 +604,102 @@ export default function Dashboard({
         )}
 
         {actionMessage && (
-          <div className="auth-confirmation" role="status">
+          <div className="auth-confirmation" role="status" style={{ position: 'sticky', top: '90px', zIndex: 40 }}>
             <p className="auth-confirmation__copy">{actionMessage}</p>
           </div>
         )}
-        {actionError && <p className="auth-error" role="alert">{actionError}</p>}
+        {actionError && !cancelTarget && !removeTarget && <p className="auth-error" role="alert">{actionError}</p>}
 
         {cancelTarget && (
-          <section className="dashboard__panel" aria-labelledby="cancel-policy-heading">
-            <h2 id="cancel-policy-heading" className="dashboard__title">Cancel Booking?</h2>
-            <p className="dashboard__notice">
-              Booking <strong>{cancelTarget.bookingRef}</strong> for {cancelTarget.event?.title || 'this event'} · {cancelTarget.quantity} {cancelTarget.quantity === 1 ? 'ticket' : 'tickets'}.
-            </p>
-            <div className="auth-confirmation">
-              <h3 className="auth-confirmation__title">Cancellation Policy</h3>
-              <p className="auth-confirmation__copy">{CANCELLATION_POLICY}</p>
-            </div>
-            <div className="registration-confirmation__actions">
-              <button
-                type="button"
-                className="btn btn--outline"
-                disabled={Boolean(cancellingId)}
-                onClick={() => setCancelTarget(null)}
-              >
-                Keep Booking
-              </button>
-              <button
-                type="button"
-                className="btn btn--primary"
-                disabled={Boolean(cancellingId)}
-                onClick={() => void confirmCancellation()}
-              >
-                {cancellingId ? 'Cancelling…' : 'Confirm Cancellation'}
-              </button>
-            </div>
-          </section>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-policy-heading"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.55)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+              zIndex: 1000,
+            }}
+          >
+            <section className="dashboard__panel" style={{ maxWidth: '560px', width: '100%', maxHeight: '90vh', overflowY: 'auto', margin: 0 }}>
+              <h2 id="cancel-policy-heading" className="dashboard__title">Cancel Booking?</h2>
+              <p className="dashboard__notice">
+                Booking <strong>{cancelTarget.bookingRef}</strong> for {cancelTarget.event?.title || 'this event'} · {cancelTarget.quantity} {cancelTarget.quantity === 1 ? 'ticket' : 'tickets'}.
+              </p>
+              <div className="auth-confirmation">
+                <h3 className="auth-confirmation__title">Cancellation Policy</h3>
+                <p className="auth-confirmation__copy">{CANCELLATION_POLICY}</p>
+              </div>
+              {actionError && <p className="auth-error" role="alert">{actionError}</p>}
+              <div className="registration-confirmation__actions">
+                <button
+                  type="button"
+                  className="btn btn--outline"
+                  disabled={Boolean(cancellingId)}
+                  onClick={() => { setCancelTarget(null); setActionError(''); }}
+                >
+                  Keep Booking
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={Boolean(cancellingId) || !canCancelBooking(cancelTarget)}
+                  onClick={() => void confirmCancellation()}
+                >
+                  {cancellingId ? 'Cancelling…' : 'Confirm Cancellation'}
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {removeTarget && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-booking-heading"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.55)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+              zIndex: 1000,
+            }}
+          >
+            <section className="dashboard__panel" style={{ maxWidth: '560px', width: '100%', maxHeight: '90vh', overflowY: 'auto', margin: 0 }}>
+              <h2 id="remove-booking-heading" className="dashboard__title">Remove from My Bookings?</h2>
+              <p className="dashboard__notice">
+                Booking <strong>{removeTarget.bookingRef}</strong> will be hidden from your My Bookings list only. The booking record, registration ID, payment information and cancellation history stay in the database and the admin dashboard.
+              </p>
+              {actionError && <p className="auth-error" role="alert">{actionError}</p>}
+              <div className="registration-confirmation__actions">
+                <button
+                  type="button"
+                  className="btn btn--outline"
+                  disabled={Boolean(removingId)}
+                  onClick={() => { setRemoveTarget(null); setActionError(''); }}
+                >
+                  Keep in My Bookings
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={Boolean(removingId)}
+                  onClick={() => void confirmRemoval()}
+                >
+                  {removingId ? 'Removing…' : 'Remove from My Bookings'}
+                </button>
+              </div>
+            </section>
+          </div>
         )}
 
         {detailsBooking && (
@@ -511,6 +707,8 @@ export default function Dashboard({
             booking={detailsBooking}
             onClose={() => setDetailsBooking(null)}
             onCancel={setCancelTarget}
+            onRemove={user ? setRemoveTarget : undefined}
+            removingId={removingId}
             onTicket={handleTicket}
             ticketBusyKey={ticketBusyKey}
           />
@@ -599,7 +797,9 @@ export default function Dashboard({
                     key={booking.id || booking.bookingRef}
                     booking={booking}
                     cancellingId={cancellingId}
+                    removingId={removingId}
                     onCancel={setCancelTarget}
+                    onRemove={setRemoveTarget}
                     onViewDetails={setDetailsBooking}
                     onViewEvent={onViewEvent}
                     onTicket={handleTicket}

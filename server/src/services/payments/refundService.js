@@ -24,6 +24,7 @@ export async function startDemoRefundForBooking(booking) {
       ? Number(plain.totalAmount)
       : Math.round(Number(plain.event?.price || 0) * Number(plain.quantity || 0) * 100);
     const expectedDate = addCalendarDays(now, policyDays);
+    const reason = 'Booking cancelled within the 24-hour cancellation window. Simulated refund initiated.';
     await Booking.updateOne(
       { _id: plain._id },
       {
@@ -31,6 +32,7 @@ export async function startDemoRefundForBooking(booking) {
           paymentStatus: 'refund_initiated',
           refundStatus: 'refund_initiated',
           refundAmount: amount,
+          refundReason: reason,
           cancellationDate: now,
           refundExpectedDate: expectedDate,
           refundPolicyDays: policyDays,
@@ -71,6 +73,7 @@ export async function startDemoRefundForBooking(booking) {
       paymentStatus: 'refund_initiated',
       amount: toRupees(amount),
       amountPaise: amount,
+      reason,
       cancellationDate: now,
       expectedRefundDate: expectedDate,
       policyDays,
@@ -78,12 +81,14 @@ export async function startDemoRefundForBooking(booking) {
   }
 
   if (paymentStatus === 'not_required' || Number(plain.totalAmount) === 0) {
+    const reason = 'Payment was not completed for this booking, so a refund is not applicable.';
     await Booking.updateOne(
       { _id: plain._id },
       {
         $set: {
           refundStatus: 'not_applicable',
           refundAmount: 0,
+          refundReason: reason,
           cancellationDate: now,
           refundPolicyDays: policyDays,
         },
@@ -95,17 +100,24 @@ export async function startDemoRefundForBooking(booking) {
       statusLabel: refundStatusLabel('not_applicable'),
       amount: 0,
       amountPaise: 0,
+      reason,
       cancellationDate: now,
       policyDays,
     };
   }
 
+  const reason = ['failed', 'demo_failed'].includes(paymentStatus)
+    ? 'The payment did not complete, so no refundable payment exists for this booking.'
+    : (paymentStatus === undefined
+      ? 'This booking was created before the simulated payment system, so no refundable payment is recorded.'
+      : 'This booking payment status is not eligible for a simulated refund.');
   await Booking.updateOne(
     { _id: plain._id },
     {
       $set: {
         refundStatus: 'refund_not_eligible',
         refundAmount: 0,
+        refundReason: reason,
         cancellationDate: now,
         refundPolicyDays: policyDays,
       },
@@ -117,6 +129,7 @@ export async function startDemoRefundForBooking(booking) {
     statusLabel: refundStatusLabel('refund_not_eligible'),
     amount: 0,
     amountPaise: 0,
+    reason,
     cancellationDate: now,
     policyDays,
   };

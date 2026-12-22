@@ -219,6 +219,7 @@ before(async () => {
         lean: async () =>
           store.bookings
             .filter((b) => store.matchesBookingFilter(b, filter))
+            .filter((b) => (filter.hiddenFromMyBookings?.$ne === true ? b.hiddenFromMyBookings !== true : true))
             .slice()
             .reverse()
             .map((b) => ({
@@ -436,7 +437,9 @@ test('direct guest event registration, validation, idempotency, overbooking, loo
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ bookingRef: bookData.booking.bookingRef, email: 'rohan@example.in' }),
   });
-  assert.equal(secondCancel.status, 404);
+  assert.equal(secondCancel.status, 409);
+  const secondCancelData = await secondCancel.json();
+  assert.equal(secondCancelData.code, 'ALREADY_CANCELLED');
 });
 
 test('auth and protected manager/admin endpoints enforce roles and return registrations', async () => {

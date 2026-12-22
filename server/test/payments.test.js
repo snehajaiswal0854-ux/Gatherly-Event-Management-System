@@ -633,7 +633,8 @@ test('cancelling a paid booking restores seats once, starts one simulated refund
   assert.equal(store.payments[0].refunds[0].amount, 99800);
 
   const secondCancel = await postJson('/api/bookings/cancel', { bookingRef: booking.bookingRef, email: 'refund@example.in' });
-  assert.equal(secondCancel.response.status, 404);
+  assert.equal(secondCancel.response.status, 409);
+  assert.equal(secondCancel.data.code, 'ALREADY_CANCELLED');
   assert.equal(event.bookedSeats, 0);
   assert.equal(store.payments[0].refunds.length, 1);
 
@@ -927,7 +928,7 @@ test('legacy and free bookings keep their records and get non-refundable statuse
     status: 'confirmed',
     bookingRef: 'GI-ABCDEF123456',
     idempotencyKey: 'legacy-idempotency-key-123',
-    createdAt: new Date('2025-12-01T10:00:00Z'),
+    createdAt: new Date(),
   };
   store.bookings.push(legacy);
 
@@ -946,14 +947,17 @@ test('legacy and free bookings keep their records and get non-refundable statuse
   assert.equal(cancelLegacy.data.booking.status, 'cancelled');
   assert.equal(cancelLegacy.data.booking.paymentStatus, 'legacy_unpaid');
   assert.equal(cancelLegacy.data.booking.refundStatus, 'refund_not_eligible');
+  assert.equal(cancelLegacy.data.booking.refundStatusLabel, 'Refund Not Eligible');
+  assert.match(cancelLegacy.data.booking.refundReason, /before the simulated payment system/i);
   assert.equal(cancelLegacy.data.refund.status, 'refund_not_eligible');
+  assert.match(cancelLegacy.data.refund.reason, /no refundable payment/i);
   assert.equal(cancelLegacy.data.refund.amount, 0);
   assert.equal(cancelLegacy.data.availableSeats, 10);
   assert.equal(event.bookedSeats, 0);
   assert.equal(store.payments.length, 0);
 
   const secondLegacyCancel = await postJson('/api/bookings/cancel', { bookingRef: legacy.bookingRef, email: legacy.email });
-  assert.equal(secondLegacyCancel.response.status, 404);
+  assert.equal(secondLegacyCancel.response.status, 409);
   assert.equal(event.bookedSeats, 0);
 
   const freeKey = crypto.randomUUID();
@@ -973,8 +977,140 @@ test('legacy and free bookings keep their records and get non-refundable statuse
   assert.equal(cancelFree.data.booking.status, 'cancelled');
   assert.equal(cancelFree.data.booking.paymentStatus, 'not_required');
   assert.equal(cancelFree.data.booking.refundStatus, 'not_applicable');
+  assert.equal(cancelFree.data.booking.refundStatusLabel, 'Refund Not Applicable – Payment Not Completed');
+  assert.match(cancelFree.data.booking.refundReason, /refund is not applicable/i);
   assert.equal(cancelFree.data.refund.status, 'not_applicable');
+  assert.match(cancelFree.data.refund.reason, /not completed/i);
   assert.equal(cancelFree.data.availableSeats, 20);
+});
+
+test('cancellation after 24 hours is blocked on the backend and keeps booking and seats unchanged', async () => {
+  const event = eventByKey('evt-paid');
+  const checkout = await startCheckout('evt-paid', { email: 'expired@example.in', quantity: 2 });
+  assert.equal(checkout.response.status, 201);
+  const paid = await paySimulated(checkout.data.checkout.checkoutRef, 'expired@example.in');
+  assert.equal(paid.response.status, 200);
+  const booking = paid.data.booking;
+  assert.equal(event.bookedSeats, 2);
+  assert.equal(booking.canCancel, true);
+  assert.ok(booking.cancellationDeadline);
+  assert.equal(booking.cancellationWindowHours, 24);
+
+  store.bookings[0].createdAt = new Date(Date.now() - 25 * 60 * 60 * 1000);
+
+  const lookup = await postJson('/api/bookings/lookup', { bookingRef: booking.bookingRef, email: 'expired@example.in' });
+  assert.equal(lookup.data.booking.canCancel, false);
+  assert.equal(lookup.data.booking.cancellationWindowExpired, true);
+
+  const cancel = await postJson('/api/bookings/cancel', { bookingRef: booking.bookingRef, email: 'expired@example.in' });
+  assert.equal(cancel.response.status, 403);
+  assert.equal(cancel.data.code, 'CANCELLATION_WINDOW_EXPIRED');
+  assert.match(cancel.data.error, /24 hours/i);
+  assert.equal(event.bookedSeats, 2);
+  assert.equal(store.bookings[0].status, 'confirmed');
+  assert.equal(store.bookings[0].refundStatus, 'not_applicable');
+  assert.equal(store.bookings[0].cancellationDate, undefined);
+  assert.equal(store.payments[0].refunds.length, 0);
+  assert.equal(store.payments[0].status, 'success');
+});
+
+test('remove from My Bookings hides only cancelled bookings for the owner and preserves records in admin and database', async () => {
+  const adminCookie = await getAdminCookie();
+  const event = eventByKey('evt-paid');
+  const register = await postJson('/api/auth/register', {
+    name: 'Remove Tester',
+    email: 'remove@example.in',
+    password: 'UserPass123!',
+  });
+  assert.equal(register.response.status, 201);
+  const login = await postJson('/api/auth/login', { email: 'remove@example.in', password: 'UserPass123!' });
+  const cookie = login.response.headers.get('set-cookie').split(';')[0];
+
+  const checkout = await startCheckout('evt-paid', {
+    email: 'remove@example.in', quantity: 2, cookie, fullName: 'Remove Tester',
+  });
+  assert.equal(checkout.response.status, 201);
+  const paid = await paySimulated(checkout.data.checkout.checkoutRef, 'remove@example.in');
+  assert.equal(paid.response.status, 200);
+  const booking = paid.data.booking;
+
+  const removeActive = await fetch(`${baseUrl}/api/bookings/${booking.id}/remove`, {
+    method: 'PATCH', headers: { cookie },
+  });
+  assert.equal(removeActive.status, 409);
+  assert.equal(removeActive.headers.get('content-type').includes('application/json'), true);
+  const removeActiveData = await removeActive.json();
+  assert.match(removeActiveData.error, /Only cancelled bookings/i);
+
+  const cancel = await fetch(`${baseUrl}/api/bookings/${booking.id}`, { method: 'DELETE', headers: { cookie } });
+  assert.equal(cancel.status, 200);
+  const cancelled = await cancel.json();
+  assert.equal(cancelled.booking.status, 'cancelled');
+  assert.equal(cancelled.booking.refundStatus, 'refund_initiated');
+  assert.equal(cancelled.booking.refundExpectedDate !== null, true);
+  assert.equal(event.bookedSeats, 0);
+
+  // Refresh check: /mine returns the persisted cancellation and refund status.
+  const mineAfterCancel = await (await fetch(`${baseUrl}/api/bookings/mine`, { headers: { cookie } })).json();
+  assert.equal(mineAfterCancel.bookings.length, 1);
+  assert.equal(mineAfterCancel.bookings[0].status, 'cancelled');
+  assert.equal(mineAfterCancel.bookings[0].refundStatus, 'refund_initiated');
+  assert.equal(mineAfterCancel.bookings[0].refundAmount, 998);
+  assert.equal(mineAfterCancel.bookings[0].registrationId, booking.registrationId);
+
+  // Advance refund and check status remains correct after another refresh.
+  const advance = await postJson(`/api/admin/registrations/${booking.id}/refund/advance`, {}, { cookie: adminCookie });
+  assert.equal(advance.response.status, 200);
+  assert.equal(advance.data.booking.refundStatus, 'refund_processing');
+  const mineAfterAdvance = await (await fetch(`${baseUrl}/api/bookings/mine`, { headers: { cookie } })).json();
+  assert.equal(mineAfterAdvance.bookings[0].refundStatus, 'refund_processing');
+  assert.equal(mineAfterAdvance.bookings[0].paymentStatus, 'refund_processing');
+
+  const unauthenticatedRemove = await fetch(`${baseUrl}/api/bookings/${booking.id}/remove`, { method: 'PATCH' });
+  assert.equal(unauthenticatedRemove.status, 401);
+
+  const remove = await fetch(`${baseUrl}/api/bookings/${booking.id}/remove`, {
+    method: 'PATCH', headers: { cookie },
+  });
+  assert.equal(remove.status, 200);
+  const removeData = await remove.json();
+  assert.match(removeData.message, /preserved/i);
+  assert.equal(removeData.booking.hiddenFromMyBookings, true);
+  assert.equal(removeData.booking.status, 'cancelled');
+  assert.equal(removeData.booking.bookingRef, booking.bookingRef);
+  assert.equal(removeData.booking.registrationId, booking.registrationId);
+  assert.equal(removeData.booking.refundStatus, 'refund_processing');
+
+  // Hidden from My Bookings, but still in the database and admin dashboard.
+  const mineAfterRemove = await (await fetch(`${baseUrl}/api/bookings/mine`, { headers: { cookie } })).json();
+  assert.equal(mineAfterRemove.bookings.length, 0);
+  const stored = store.bookings.find((item) => String(item._id) === String(booking.id));
+  assert.ok(stored);
+  assert.equal(stored.status, 'cancelled');
+  assert.equal(stored.hiddenFromMyBookings, true);
+  assert.ok(stored.removedFromMyBookingsAt);
+  assert.equal(stored.registrationId, booking.registrationId);
+  assert.equal(stored.refundStatus, 'refund_processing');
+  assert.equal(store.payments[0].refunds.length, 1);
+  const adminList = await (await fetch(`${baseUrl}/api/admin/registrations`, { headers: { cookie: adminCookie } })).json();
+  const adminRecord = adminList.registrations.find((item) => item.bookingRef === booking.bookingRef);
+  assert.ok(adminRecord);
+  assert.equal(adminRecord.status, 'cancelled');
+  assert.equal(adminRecord.registrationId, booking.registrationId);
+  assert.equal(adminRecord.refundStatus, 'refund_processing');
+  assert.equal(adminRecord.hiddenFromMyBookings, true);
+  const lookup = await postJson('/api/bookings/lookup', { bookingRef: booking.bookingRef, email: 'remove@example.in' });
+  assert.equal(lookup.response.status, 200);
+  assert.equal(lookup.data.booking.bookingRef, booking.bookingRef);
+  assert.equal(lookup.data.booking.registrationId, booking.registrationId);
+
+  // Advance to completed and refresh: status remains correct.
+  const complete = await postJson(`/api/admin/registrations/${booking.id}/refund/advance`, {}, { cookie: adminCookie });
+  assert.equal(complete.response.status, 200);
+  assert.equal(complete.data.booking.refundStatus, 'refund_completed');
+  const adminCompleted = await (await fetch(`${baseUrl}/api/admin/registrations?search=${encodeURIComponent(booking.bookingRef)}`, { headers: { cookie: adminCookie } })).json();
+  assert.equal(adminCompleted.registrations[0].refundStatusLabel, 'Refund Completed');
+  assert.equal(event.bookedSeats, 0);
 });
 
 test('failed simulated payment releases seats, retry succeeds, and card/net banking methods validate', async () => {

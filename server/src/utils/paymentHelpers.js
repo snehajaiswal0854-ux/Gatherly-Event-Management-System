@@ -21,7 +21,7 @@ export const PAYMENT_STATUS_LABELS = {
 };
 
 export const REFUND_STATUS_LABELS = {
-  not_applicable: 'Not Applicable',
+  not_applicable: 'Refund Not Applicable – Payment Not Completed',
   refund_initiated: 'Refund Initiated',
   refund_processing: 'Refund Processing',
   refund_completed: 'Refund Completed',

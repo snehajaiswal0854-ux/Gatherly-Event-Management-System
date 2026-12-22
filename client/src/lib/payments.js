@@ -23,7 +23,7 @@ export const PAYMENT_STATUS_LABELS = {
 };
 
 export const REFUND_STATUS_LABELS = {
-  not_applicable: 'Not Applicable',
+  not_applicable: 'Refund Not Applicable – Payment Not Completed',
   refund_initiated: 'Refund Initiated',
   refund_processing: 'Refund Processing',
   refund_completed: 'Refund Completed',
@@ -73,13 +73,31 @@ export function paymentMethodLabel(method) {
   return PAYMENT_METHOD_LABELS[String(method).toLowerCase()] || String(method).toUpperCase();
 }
 
+export const CANCELLATION_WINDOW_HOURS = 24;
+
 export const CANCELLATION_POLICY = [
   'This is a project demonstration rule, not a real financial guarantee.',
-  'A confirmed booking can be cancelled once. Seats are restored immediately.',
-  'For paid bookings, a simulated refund is started on the cancellation date.',
+  `A confirmed booking can be cancelled only within ${CANCELLATION_WINDOW_HOURS} hours after it was created.`,
+  'After cancellation, seats are restored immediately and the booking cannot be cancelled again.',
+  'For paid bookings, a simulated refund starts after successful cancellation. Unpaid bookings show Refund Not Applicable – Payment Not Completed.',
   'The expected refund date is 7 calendar days after cancellation (configurable by the project).',
   'Payments and refunds are simulated. No real money is transferred or refunded at any step.',
 ].join(' ');
+
+export function getCancellationDeadline(booking) {
+  if (typeof booking?.cancellationDeadline === 'string' && booking.cancellationDeadline) return booking.cancellationDeadline;
+  if (!booking?.createdAt) return null;
+  const created = new Date(booking.createdAt);
+  if (Number.isNaN(created.getTime())) return null;
+  return new Date(created.getTime() + CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
+}
+
+export function canCancelBooking(booking) {
+  if (!booking || booking.status !== 'confirmed') return false;
+  if (typeof booking.canCancel === 'boolean') return booking.canCancel;
+  const deadline = getCancellationDeadline(booking);
+  return deadline ? Date.now() <= new Date(deadline).getTime() : false;
+}
 
 export function getRefundStatus(booking) {
   if (!booking) return 'not_applicable';

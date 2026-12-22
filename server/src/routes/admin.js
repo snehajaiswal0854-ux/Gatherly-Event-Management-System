@@ -12,6 +12,7 @@ import { formatPaymentRecord } from '../utils/paymentHelpers.js';
 import { httpError } from '../utils/httpError.js';
 import {
   cancelBookingAndRestoreSeats,
+  getCancellationFailure,
   serializeBookingRecord,
   serializeEventSummary,
 } from '../utils/bookingHelpers.js';
@@ -338,8 +339,14 @@ router.post('/registrations/:id/cancel', async (req, res, next) => {
 
   try {
     const cancelled = await cancelBookingAndRestoreSeats({ _id: req.params.id });
-    if (!cancelled) {
-      return res.status(404).json({ error: 'Registration was not found or is already cancelled.' });
+    if (!cancelled.ok) {
+      const failure = getCancellationFailure(cancelled);
+      return res.status(failure.status).json({
+        error: failure.error,
+        code: failure.code,
+        ...(failure.cancellationWindowHours ? { cancellationWindowHours: failure.cancellationWindowHours } : {}),
+        ...(failure.cancellationDeadline ? { cancellationDeadline: failure.cancellationDeadline } : {}),
+      });
     }
     invalidateEventsCache();
     return res.json({
