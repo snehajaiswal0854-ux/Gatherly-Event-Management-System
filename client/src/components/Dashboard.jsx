@@ -226,6 +226,8 @@ function BookingDetails({
   onClose,
   onCancel,
   onRemove,
+  onRestore,
+  restoringId,
   onTicket,
   ticketBusyKey,
   removingId,
@@ -1048,6 +1050,8 @@ export default function Dashboard({
             onClose={() => setDetailsBooking(null)}
             onCancel={setCancelTarget}
             onRemove={user ? setRemoveTarget : undefined}
+            onRestore={user ? handleRestore : undefined}
+            restoringId={restoringId}
             removingId={removingId}
             onTicket={handleTicket}
             ticketBusyKey={ticketBusyKey}
