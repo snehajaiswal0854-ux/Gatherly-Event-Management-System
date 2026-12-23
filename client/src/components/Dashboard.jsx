@@ -70,46 +70,154 @@ const refundReasonFor = (booking) => {
   if (booking.refundReason) return booking.refundReason;
   if (booking.refund?.reason) return booking.refund.reason;
   const status = getRefundStatus(booking);
-  if (status === 'not_applicable') return 'Payment was not completed for this booking, so a refund is not applicable.';
+  if (status === 'not_applicable') return 'No refund applicable – Payment was not completed.';
   if (status === 'refund_not_eligible') return 'This booking is not eligible for a simulated refund.';
   return '';
 };
 
-function RefundSection({ booking }) {
+const REFUND_STAGES = [
+  { id: 'refund_initiated', label: 'Refund Initiated' },
+  { id: 'refund_processing', label: 'Refund Processing' },
+  { id: 'refund_completed', label: 'Refund Completed' },
+];
+
+function RefundTracking({ booking }) {
   const refundStatus = getRefundStatus(booking);
   const total = bookingAmount(booking);
-  const refundAmount = Number.isFinite(Number(booking.refundAmount))
-    ? Number(booking.refundAmount)
-    : Number.isFinite(Number(booking.refund?.amount))
-      ? Number(booking.refund.amount)
-      : (['refund_initiated', 'refund_processing', 'refund_completed'].includes(refundStatus) ? total : 0);
-  const cancellationDate = booking.cancellationDate || booking.refund?.cancellationDate;
+  const refundAmount = refundAmountFor(booking) || (['refund_initiated', 'refund_processing', 'refund_completed'].includes(refundStatus) ? total : 0);
+  const initiatedAt = booking.refundInitiatedAt || booking.refund?.initiatedAt || booking.cancellationDate || booking.refund?.cancellationDate;
+  const processingAt = booking.refundProcessingAt || booking.refund?.processingAt;
+  const completedAt = booking.refundCompletedDate || booking.refund?.completedDate;
   const expectedDate = booking.refundExpectedDate || booking.refund?.expectedRefundDate;
-  const completedDate = booking.refundCompletedDate || booking.refund?.completedDate;
-  const policyDays = booking.refundPolicyDays ?? booking.refund?.policyDays ?? 7;
+  const paymentMethod = booking.paymentMethod || booking.refund?.method || '';
+  const refundTransactionId = booking.refundTransactionId || booking.refund?.transactionId || '';
   const refundReason = refundReasonFor(booking);
+  const isTrackable = ['refund_initiated', 'refund_processing', 'refund_completed'].includes(refundStatus);
+  const stageDates = [initiatedAt, processingAt, completedAt];
+  const currentIndex = REFUND_STAGES.findIndex((stage) => stage.id === refundStatus);
+  const trackerId = `refund-tracker-${booking.id || booking.bookingRef}`;
+
+  if (!isTrackable) {
+    return (
+      <div className="auth-confirmation" style={{ marginTop: '16px', marginBottom: 0 }} aria-labelledby={`${trackerId}-heading`}>
+        <h3 id={`${trackerId}-heading`} className="auth-confirmation__title">
+          {refundStatus === 'not_applicable' ? 'No Refund Applicable' : 'Refund Not Eligible'}
+        </h3>
+        <p className="auth-confirmation__copy">
+          {refundStatus === 'not_applicable'
+            ? 'No refund applicable – Payment was not completed.'
+            : `${refundStatusLabel(refundStatus)}. ${refundReason}`}
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div className="auth-confirmation" style={{ marginTop: '16px', marginBottom: 0 }}>
-      <h3 className="auth-confirmation__title">Refund Details</h3>
-      <p className="auth-confirmation__copy">
-        Refund information for this cancelled booking.
-      </p>
-      <dl className="registration-confirmation__details">
-        <div><dt>Original Amount</dt><dd>{formatRupees(total)}</dd></div>
+    <section
+      aria-labelledby={`${trackerId}-heading`}
+      style={{
+        marginTop: '16px',
+        padding: '16px',
+        border: '1px solid var(--border-hairline)',
+        borderRadius: 'var(--radius-sm)',
+        background: 'rgba(255, 255, 255, 0.4)',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <h3 id={`${trackerId}-heading`} className="auth-confirmation__title" style={{ margin: 0 }}>Track Refund</h3>
+        <span className={`status-pill ${refundStatus === 'refund_completed' ? 'status-pill--confirmed' : 'status-pill--cancelled'}`}>
+          {refundStatusLabel(refundStatus)}
+        </span>
+      </div>
+
+      <ol style={{ listStyle: 'none', margin: '18px 0 0', padding: 0 }}>
+        {REFUND_STAGES.map((stage, index) => {
+          const reached = index <= currentIndex;
+          const isCurrent = index === currentIndex;
+          const stageDate = stageDates[index];
+          const showCheck = reached;
+          return (
+            <li
+              key={stage.id}
+              aria-current={isCurrent ? 'step' : undefined}
+              style={{ display: 'flex', gap: '12px', position: 'relative' }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: '26px',
+                    height: '26px',
+                    flexShrink: 0,
+                    borderRadius: '999px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    border: reached ? '1px solid var(--primary-wine)' : '1px solid var(--border-strong)',
+                    background: reached ? 'var(--primary-wine)' : 'transparent',
+                    color: reached ? '#fff' : 'var(--text-muted)',
+                    boxShadow: isCurrent ? '0 0 0 4px rgba(101, 29, 45, 0.16)' : 'none',
+                  }}
+                >
+                  {showCheck ? '✓' : index + 1}
+                </span>
+                {index < REFUND_STAGES.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: '2px',
+                      flex: 1,
+                      minHeight: '28px',
+                      marginTop: '4px',
+                      background: index < currentIndex ? 'var(--primary-wine)' : 'var(--border-hairline)',
+                    }}
+                  />
+                )}
+              </div>
+              <div style={{ paddingBottom: index < REFUND_STAGES.length - 1 ? '16px' : 0 }}>
+                <strong style={{ color: isCurrent ? 'var(--primary-wine)' : 'var(--text-charcoal)' }}>
+                  {stage.label}
+                </strong>
+                {isCurrent && (
+                  <span style={{ marginLeft: '8px', fontSize: '0.78rem', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--secondary-terracotta)' }}>
+                    Current
+                  </span>
+                )}
+                <div style={{ marginTop: '3px', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                  {reached
+                    ? (stageDate ? formatDateTime(stageDate) : (isCurrent ? (refundStatus === 'refund_completed' ? 'Completed' : 'In progress') : 'Completed'))
+                    : 'Pending'}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      <dl className="registration-confirmation__details" style={{ marginTop: '16px' }}>
         <div><dt>Refund Amount</dt><dd>{formatRupees(refundAmount)}</dd></div>
-        <div><dt>Cancellation Date</dt><dd>{formatDateTime(cancellationDate)}</dd></div>
-        <div><dt>Expected Refund Date</dt><dd>{refundStatus === 'refund_not_eligible' || refundStatus === 'not_applicable' ? 'Not Applicable' : formatDate(expectedDate)}</dd></div>
-        {refundStatus === 'refund_completed' && (
-          <div><dt>Refund Completed Date</dt><dd>{formatDate(completedDate || expectedDate)}</dd></div>
+        <div><dt>Refund Transaction ID</dt><dd>{refundTransactionId ? <code>{refundTransactionId}</code> : 'Pending'}</dd></div>
+        <div><dt>Original Payment Method</dt><dd>{paymentMethod ? paymentMethodLabel(paymentMethod) : '—'}</dd></div>
+        <div><dt>Refund Initiated On</dt><dd>{initiatedAt ? formatDateTime(initiatedAt) : '—'}</dd></div>
+        <div><dt>Expected Refund Completion</dt><dd>{expectedDate ? formatDate(expectedDate) : '—'}</dd></div>
+        {refundStatus === 'refund_completed' && completedAt && (
+          <div><dt>Refund Completed On</dt><dd>{formatDateTime(completedAt)}</dd></div>
         )}
-        <div><dt>Refund Status</dt><dd><strong>{refundStatusLabel(refundStatus)}</strong></dd></div>
-        {refundReason && <div><dt>Refund Note</dt><dd>{refundReason}</dd></div>}
+        {booking.transactionId && <div><dt>Original Payment Transaction ID</dt><dd><code>{booking.transactionId}</code></dd></div>}
       </dl>
-      <p className="registration-confirmation__note">
-        Refund policy: {policyDays} calendar days for eligible refunds. This is a project demonstration rule, not a real financial guarantee. Payments and refunds are simulated, so no real money is transferred.
-      </p>
-    </div>
+
+      {refundStatus === 'refund_completed' ? (
+        <p className="registration-confirmation__note" role="status">
+          Refund completed: {formatRupees(refundAmount)} has been marked as completed in the simulated refund system{completedAt ? ` on ${formatDateTime(completedAt)}` : ''}. No real money is transferred. This is a demonstration refund only.
+        </p>
+      ) : (
+        <p className="registration-confirmation__note">
+          Payments and refunds are simulated. No real money is transferred. This timeline updates automatically when the refund status changes.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -160,7 +268,7 @@ function BookingDetails({
         <div><dt>Booking Date</dt><dd>{formatDateTime(booking.createdAt)}</dd></div>
       </dl>
 
-      {!isConfirmed && <RefundSection booking={booking} />}
+      {!isConfirmed && <RefundTracking booking={booking} />}
 
       {!isConfirmed && (
         <p className="dashboard__notice" style={{ marginTop: '14px' }}>
@@ -205,7 +313,7 @@ function BookingDetails({
             Cancel Booking
           </button>
         )}
-        {!isConfirmed && onRemove && !booking.hiddenFromMyBookings && (
+        {onRemove && !booking.hiddenFromMyBookings && canRemoveBooking(booking) && (
           <button
             type="button"
             className="btn btn--ghost"
@@ -279,24 +387,13 @@ function RegistrationCard({
             {booking.paymentMethod ? `Method: ${paymentMethodLabel(booking.paymentMethod)}` : ''}
           </p>
         )}
-        {!isConfirmed && (
-          <>
-            <p>Refund Status: {refundStatusLabel(refundStatus)}{refundAmount > 0 ? ` · ${formatRupees(refundAmount)}` : ''}</p>
-            {refundStatus === 'refund_initiated' || refundStatus === 'refund_processing' ? (
-              <p>Expected Refund Date: {formatDate(expectedRefundDate)}</p>
-            ) : null}
-            {refundStatus === 'refund_completed' && (
-              <p>Refund Completed On: {formatDate(completedRefundDate || expectedRefundDate)}</p>
-            )}
-            {refundReason && <p>Refund Note: {refundReason}</p>}
-          </>
-        )}
         {isConfirmed && !cancellationAllowed && (
           <p>
             Cancellation period expired{cancellationDeadline ? ` on ${formatDateTime(cancellationDeadline)}` : ''}. Cancellation is allowed only within {CANCELLATION_WINDOW_HOURS} hours after booking.
           </p>
         )}
         <p>Booking date: {formatDateTime(booking.createdAt)}</p>
+        {!isConfirmed && <RefundTracking booking={booking} />}
       </div>
       <div className="booking-item__actions">
         {onViewDetails && (
@@ -330,7 +427,7 @@ function RegistrationCard({
             {cancellingId === cardKey ? 'Cancelling…' : 'Cancel Booking'}
           </button>
         )}
-        {!isConfirmed && onRemove && !booking.hiddenFromMyBookings && (
+        {onRemove && !booking.hiddenFromMyBookings && canRemoveBooking(booking) && (
           <button
             type="button"
             className="btn btn--ghost"
@@ -344,6 +441,19 @@ function RegistrationCard({
     </article>
   );
 }
+
+const canRemoveBooking = (booking) => {
+  if (!booking || booking.hiddenFromMyBookings) return false;
+  if (typeof booking.canRemove === 'boolean') return booking.canRemove;
+  if (typeof booking.removable === 'boolean') return booking.removable;
+  if (booking.status === 'cancelled') return true;
+  if (booking.status === 'confirmed') {
+    if (booking.cancellationWindowExpired) return true;
+    if (booking.canCancel === false) return true;
+    if (booking.eventPast) return true;
+  }
+  return false;
+};
 
 export default function Dashboard({
   user,
@@ -373,6 +483,11 @@ export default function Dashboard({
   const [detailsBooking, setDetailsBooking] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [bulkRemoveOpen, setBulkRemoveOpen] = useState(false);
+  const [bulkRemoving, setBulkRemoving] = useState(false);
+  const [archivedBookings, setArchivedBookings] = useState([]);
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const cancelInFlightRef = useRef(false);
   const removeInFlightRef = useRef(false);
 
@@ -402,6 +517,99 @@ export default function Dashboard({
       });
     return () => { active = false; };
   }, [user, mineReloadToken]);
+
+  useEffect(() => {
+    if (!user || !showArchived) return undefined;
+    let active = true;
+    setArchivedLoading(true);
+    fetchApiJsonWithRetry(apiUrl('/api/bookings/archived'), { credentials: 'include' }, 'Bookings service')
+      .then((data) => {
+        if (active) setArchivedBookings(Array.isArray(data.bookings) ? data.bookings : []);
+      })
+      .catch((err) => {
+        if (active) setActionError(err.message);
+      })
+      .finally(() => {
+        if (active) setArchivedLoading(false);
+      });
+    return () => { active = false; };
+  }, [user, showArchived]);
+
+  const activeRefundStatuses = ['refund_initiated', 'refund_processing'];
+  const hasActiveRefund = (booking) => booking
+    && booking.status === 'cancelled'
+    && activeRefundStatuses.includes(getRefundStatus(booking));
+  const mineHasActiveRefund = myBookings.some(hasActiveRefund);
+  const lookupHasActiveRefund = hasActiveRefund(lookupResult);
+  const lookupRef = lookupResult?.bookingRef || '';
+  const lookupEmailForPoll = lookupResult?.email || '';
+  const lookupStatusForPoll = lookupResult ? getRefundStatus(lookupResult) : '';
+
+  useEffect(() => {
+    if (!mineHasActiveRefund && !lookupHasActiveRefund) return undefined;
+    let active = true;
+    let busy = false;
+    const refreshMine = async () => {
+      if (!user) return;
+      const data = await fetchApiJsonWithRetry(
+        apiUrl('/api/bookings/mine'),
+        { credentials: 'include' },
+        'Bookings service',
+        { attempts: 1, timeoutMs: 6000 }
+      );
+      if (!active || !Array.isArray(data.bookings)) return;
+      setMyBookings(data.bookings);
+      setDetailsBooking((prev) => {
+        if (!prev) return prev;
+        const fresh = data.bookings.find((item) => (
+          (item.id && prev.id && item.id === prev.id) || item.bookingRef === prev.bookingRef
+        ));
+        return fresh ? { ...prev, ...fresh, event: fresh.event || prev.event } : prev;
+      });
+    };
+    const refreshLookup = async () => {
+      if (!lookupRef || !lookupEmailForPoll) return;
+      const data = await fetchApiJsonWithRetry(
+        apiUrl('/api/bookings/lookup'),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bookingRef: lookupRef, email: lookupEmailForPoll }),
+        },
+        'Booking lookup',
+        { attempts: 1, timeoutMs: 6000 }
+      );
+      if (!active || !data.booking) return;
+      setLookupResult((prev) => (
+        prev && prev.bookingRef === data.booking.bookingRef
+          ? { ...prev, ...data.booking, event: data.booking.event || prev.event }
+          : prev
+      ));
+      setDetailsBooking((prev) => {
+        if (!prev || prev.bookingRef !== data.booking.bookingRef) return prev;
+        return { ...prev, ...data.booking, event: data.booking.event || prev.event };
+      });
+    };
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        if (mineHasActiveRefund) await refreshMine();
+        if (lookupHasActiveRefund) await refreshLookup();
+      } catch {
+        // Keep the current timeline and retry on the next poll.
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = setInterval(() => { void tick(); }, 8000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+    // Poll only while a refund is in an active stage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, mineHasActiveRefund, lookupHasActiveRefund, lookupRef, lookupEmailForPoll, lookupStatusForPoll]);
 
   const handleLookup = async (e) => {
     e.preventDefault();
@@ -517,9 +725,9 @@ export default function Dashboard({
   const confirmRemoval = async () => {
     if (!removeTarget || removeInFlightRef.current) return;
     const booking = removeTarget;
-    if (booking.status !== 'cancelled') {
+    if (!canRemoveBooking(booking)) {
       setRemoveTarget(null);
-      setActionError('Only cancelled bookings can be removed from My Bookings. Active bookings cannot be removed.');
+      setActionError('This booking cannot be removed from My Bookings.');
       return;
     }
     if (!booking.id) {
@@ -548,12 +756,44 @@ export default function Dashboard({
       setLookupResult((prev) => mergeHidden(prev));
       setDetailsBooking((prev) => mergeHidden(prev));
       setRemoveTarget(null);
+      if (showArchived) {
+        fetchApiJsonWithRetry(apiUrl('/api/bookings/archived'), { credentials: 'include' }, 'Bookings service')
+          .then((d) => setArchivedBookings(Array.isArray(d.bookings) ? d.bookings : []))
+          .catch(() => {});
+      }
       setActionMessage(data.message || 'Booking removed from My Bookings. The booking record is preserved.');
     } catch (err) {
       setActionError(err.message);
     } finally {
       removeInFlightRef.current = false;
       setRemovingId('');
+    }
+  };
+
+  const confirmBulkRemoval = async () => {
+    if (bulkRemoving) return;
+    setBulkRemoving(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const response = await fetch(apiUrl('/api/bookings/remove-all'), {
+        method: 'POST',
+        credentials: 'include',
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await readApiJson(response, 'Booking service');
+      setMyBookings((prev) => prev.filter((item) => !canRemoveBooking(item)));
+      setBulkRemoveOpen(false);
+      if (showArchived) {
+        fetchApiJsonWithRetry(apiUrl('/api/bookings/archived'), { credentials: 'include' }, 'Bookings service')
+          .then((d) => setArchivedBookings(Array.isArray(d.bookings) ? d.bookings : []))
+          .catch(() => {});
+      }
+      setActionMessage(data.message || 'Eligible bookings removed from My Bookings. Booking records are preserved.');
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setBulkRemoving(false);
     }
   };
 
@@ -675,9 +915,9 @@ export default function Dashboard({
             }}
           >
             <section className="dashboard__panel" style={{ maxWidth: '560px', width: '100%', maxHeight: '90vh', overflowY: 'auto', margin: 0 }}>
-              <h2 id="remove-booking-heading" className="dashboard__title">Remove from My Bookings?</h2>
+              <h2 id="remove-booking-heading" className="dashboard__title">Remove this booking from your My Bookings?</h2>
               <p className="dashboard__notice">
-                Booking <strong>{removeTarget.bookingRef}</strong> will be hidden from your My Bookings list only. The booking record, registration ID, payment information and cancellation history stay in the database and the admin dashboard.
+                Your booking will remain valid and confirmed. This action only hides it from your personal bookings list. It does not cancel your registration.
               </p>
               {actionError && <p className="auth-error" role="alert">{actionError}</p>}
               <div className="registration-confirmation__actions">
@@ -687,7 +927,7 @@ export default function Dashboard({
                   disabled={Boolean(removingId)}
                   onClick={() => { setRemoveTarget(null); setActionError(''); }}
                 >
-                  Keep in My Bookings
+                  Keep Booking
                 </button>
                 <button
                   type="button"
@@ -695,7 +935,51 @@ export default function Dashboard({
                   disabled={Boolean(removingId)}
                   onClick={() => void confirmRemoval()}
                 >
-                  {removingId ? 'Removing…' : 'Remove from My Bookings'}
+                  {removingId ? 'Removing…' : 'Remove Booking'}
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {bulkRemoveOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-remove-heading"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.55)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+              zIndex: 1000,
+            }}
+          >
+            <section className="dashboard__panel" style={{ maxWidth: '560px', width: '100%', maxHeight: '90vh', overflowY: 'auto', margin: 0 }}>
+              <h2 id="bulk-remove-heading" className="dashboard__title">Remove All Eligible Bookings?</h2>
+              <p className="dashboard__notice">
+                {myBookings.filter(canRemoveBooking).length} booking{myBookings.filter(canRemoveBooking).length === 1 ? '' : 's'} will be removed from your My Bookings list. Your bookings will remain valid and confirmed. This action only hides them from your personal bookings list.
+              </p>
+              {actionError && <p className="auth-error" role="alert">{actionError}</p>}
+              <div className="registration-confirmation__actions">
+                <button
+                  type="button"
+                  className="btn btn--outline"
+                  disabled={bulkRemoving}
+                  onClick={() => { setBulkRemoveOpen(false); setActionError(''); }}
+                >
+                  Keep Bookings
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={bulkRemoving}
+                  onClick={() => void confirmBulkRemoval()}
+                >
+                  {bulkRemoving ? 'Removing…' : 'Remove All'}
                 </button>
               </div>
             </section>
@@ -776,6 +1060,17 @@ export default function Dashboard({
         {user && (
           <section className="dashboard__panel" aria-labelledby="account-bookings-heading">
             <h2 id="account-bookings-heading" className="dashboard__title">Bookings for {user.email}</h2>
+            {myBookings.filter(canRemoveBooking).length > 0 && (
+              <div className="registration-confirmation__actions" style={{ marginBottom: '12px' }}>
+                <button
+                  type="button"
+                  className="btn btn--outline"
+                  onClick={() => setBulkRemoveOpen(true)}
+                >
+                  Remove All Eligible Bookings ({myBookings.filter(canRemoveBooking).length})
+                </button>
+              </div>
+            )}
             {mineError && (
               <div role="alert">
                 <p className="auth-error">{mineError}</p>
@@ -809,6 +1104,43 @@ export default function Dashboard({
               </div>
             ) : (
               <p className="dashboard__empty">No bookings found for your account email yet.</p>
+            )}
+          </section>
+        )}
+
+        {user && (
+          <section className="dashboard__panel" aria-labelledby="archived-bookings-heading" style={{ marginTop: '16px' }}>
+            <div className="admin-filters">
+              <h2 id="archived-bookings-heading" className="dashboard__title" style={{ marginBottom: 0 }}>Archived Bookings</h2>
+              <button
+                type="button"
+                className="btn btn--outline"
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                {showArchived ? 'Hide Archived' : 'Show Archived'}
+              </button>
+            </div>
+            {showArchived && (
+              archivedLoading ? (
+                <p className="dashboard__empty">Loading archived bookings…</p>
+              ) : archivedBookings.length > 0 ? (
+                <div className="booking-list" style={{ marginTop: '12px' }}>
+                  {archivedBookings.map((booking) => (
+                    <RegistrationCard
+                      key={booking.id || booking.bookingRef}
+                      booking={booking}
+                      cancellingId={cancellingId}
+                      removingId={removingId}
+                      onViewDetails={setDetailsBooking}
+                      onViewEvent={onViewEvent}
+                      onTicket={handleTicket}
+                      ticketBusyKey={ticketBusyKey}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="dashboard__empty">No archived bookings.</p>
+              )
             )}
           </section>
         )}

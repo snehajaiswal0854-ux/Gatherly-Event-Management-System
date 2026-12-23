@@ -3,6 +3,13 @@ import { EMAIL_PATTERN, apiUrl, readApiJson } from '../lib/api';
 
 const API = apiUrl('/api/auth');
 
+const SECURITY_QUESTIONS = [
+  'What was the name of your first pet?',
+  'What is your favourite colour?',
+  'What was the name of your first school?',
+  'What is your favourite food?',
+];
+
 const readableError = (error) => {
   if (error instanceof TypeError || error.name === 'TimeoutError' || error.name === 'AbortError') {
     return 'Unable to reach the server right now. Please try again shortly.';
@@ -16,11 +23,16 @@ export default function AuthModal({
   onSwitchMode,
   onClose,
   onAuthenticated,
+  onForgotPassword,
 }) {
   const isRegister = mode === 'register';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [securityQuestion, setSecurityQuestion] = useState('');
+  const [securityAnswer, setSecurityAnswer] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -57,6 +69,18 @@ export default function AuthModal({
       setError('Password must be 8–72 characters long.');
       return;
     }
+    if (isRegister && confirmPassword && confirmPassword !== password) {
+      setError('Passwords do not match.');
+      return;
+    }
+    if (isRegister && !SECURITY_QUESTIONS.includes(securityQuestion)) {
+      setError('Select a security question.');
+      return;
+    }
+    if (isRegister && securityAnswer.trim().length < 2) {
+      setError('Enter a security answer (at least 2 characters).');
+      return;
+    }
 
     setBusy(true);
     try {
@@ -66,8 +90,15 @@ export default function AuthModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           isRegister
-            ? { name: cleanName, email: cleanEmail, password }
-            : { email: cleanEmail, password }
+            ? {
+                name: cleanName,
+                email: cleanEmail,
+                password,
+                confirmPassword,
+                securityQuestion: securityQuestion.trim(),
+                securityAnswer,
+              }
+            : { email: cleanEmail, password, rememberMe }
         ),
         signal: AbortSignal.timeout(10000),
       });
@@ -124,7 +155,7 @@ export default function AuthModal({
               type="email"
               required
               maxLength={254}
-              autoComplete="email"
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.in"
@@ -147,6 +178,86 @@ export default function AuthModal({
               className="auth-form__input"
             />
           </div>
+
+          {isRegister && (
+            <div className="auth-form__group">
+              <label htmlFor="auth-confirm-password" className="auth-form__label">Confirm Password *</label>
+              <input
+                id="auth-confirm-password"
+                type="password"
+                required
+                minLength={8}
+                maxLength={72}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Repeat your password"
+                className="auth-form__input"
+              />
+            </div>
+          )}
+
+          {isRegister && (
+            <div className="auth-form__group">
+              <label htmlFor="auth-security-question" className="auth-form__label">Security Question *</label>
+              <select
+                id="auth-security-question"
+                required
+                value={securityQuestion}
+                onChange={(e) => setSecurityQuestion(e.target.value)}
+                className="auth-form__input"
+              >
+                <option value="">Select a security question</option>
+                {SECURITY_QUESTIONS.map((question) => (
+                  <option key={question} value={question}>{question}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {isRegister && (
+            <div className="auth-form__group">
+              <label htmlFor="auth-security-answer" className="auth-form__label">Security Answer *</label>
+              <input
+                id="auth-security-answer"
+                type="text"
+                required
+                maxLength={200}
+                value={securityAnswer}
+                onChange={(e) => setSecurityAnswer(e.target.value)}
+                placeholder="Your answer"
+                className="auth-form__input"
+              />
+            </div>
+          )}
+
+          {!isRegister && (
+            <div style={{ textAlign: 'right', marginTop: '-4px' }}>
+              <button
+                type="button"
+                className="btn btn--text"
+                onClick={() => {
+                  setError('');
+                  if (onForgotPassword) onForgotPassword();
+                  else window.location.assign('/forgot-password');
+                }}
+              >
+                Forgot Password?
+              </button>
+            </div>
+          )}
+
+          {!isRegister && (
+            <div className="auth-form__group" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                id="auth-remember-me"
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+              />
+              <label htmlFor="auth-remember-me" className="auth-form__label" style={{ margin: 0 }}>Remember me / Stay logged in</label>
+            </div>
+          )}
 
           <button type="submit" disabled={busy} className="btn btn--primary btn--full">
             {busy

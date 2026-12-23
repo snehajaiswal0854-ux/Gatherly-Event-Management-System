@@ -121,10 +121,8 @@ function hydrateUser(doc) {
   copy.save = async function save() {
     const target = store.users.find((user) => String(user._id) === String(doc._id));
     if (target) {
-      target.name = this.name;
-      target.passwordHash = this.passwordHash;
-      target.role = this.role;
-      target.emailVerified = this.emailVerified;
+      Object.assign(target, this);
+      delete target.save;
     }
     return this;
   };
@@ -544,7 +542,7 @@ test('simulated payment flow reserves seats, validates method, confirms once, an
   assert.match(booking.registrationId, /^REG-/);
   assert.equal(booking.status, 'confirmed');
   assert.equal(booking.paymentStatus, 'success');
-  assert.equal(booking.paymentStatusLabel, 'SUCCESS');
+  assert.equal(booking.paymentStatusLabel, 'Successful');
   assert.equal(booking.paymentMode, 'simulated');
   assert.equal(booking.paymentMethod, 'upi');
   assert.match(booking.transactionId, /^TXN-/);
@@ -590,7 +588,7 @@ test('simulated payment flow reserves seats, validates method, confirms once, an
   const lookup = await postJson('/api/bookings/lookup', { bookingRef: booking.bookingRef, email: first.email });
   assert.equal(lookup.response.status, 200);
   assert.equal(lookup.data.booking.paymentStatus, 'success');
-  assert.equal(lookup.data.booking.paymentStatusLabel, 'SUCCESS');
+  assert.equal(lookup.data.booking.paymentStatusLabel, 'Successful');
   assert.equal(lookup.data.booking.transactionId, booking.transactionId);
   assert.equal(lookup.data.booking.registrationId, booking.registrationId);
   assert.equal(lookup.data.booking.totalAmount, 998);
@@ -617,8 +615,17 @@ test('cancelling a paid booking restores seats once, starts one simulated refund
   assert.equal(cancelled.refundStatusLabel, 'Refund Initiated');
   assert.equal(cancelled.refundAmount, 998);
   assert.equal(cancelled.refundPolicyDays, 7);
+  assert.match(cancelled.refundTransactionId, /^REF-[A-F0-9]{10}$/);
+  assert.ok(cancelled.refundInitiatedAt);
+  assert.equal(cancelled.refundProcessingAt, null);
   assert.ok(cancelled.cancellationDate);
   assert.ok(cancelled.refundExpectedDate);
+  assert.equal(cancelled.refund.transactionId, cancelled.refundTransactionId);
+  assert.equal(cancelled.refund.method, 'upi');
+  assert.ok(cancelled.refund.originalTransactionId);
+  assert.equal(cancelled.refund.initiatedAt, cancelled.refundInitiatedAt);
+  assert.equal(store.bookings[0].refundTransactionId, cancelled.refundTransactionId);
+  assert.equal(store.payments[0].refunds[0].refundId, cancelled.refundTransactionId);
   const policyDays = Math.round((new Date(cancelled.refundExpectedDate).getTime() - new Date(cancelled.cancellationDate).getTime()) / DAY_MS);
   assert.equal(policyDays, 7);
   assert.equal(cancel.data.refund.status, 'refund_initiated');
@@ -643,6 +650,9 @@ test('cancelling a paid booking restores seats once, starts one simulated refund
   assert.equal(advance1.data.booking.refundStatus, 'refund_processing');
   assert.equal(advance1.data.refundStatusLabel, 'Refund Processing');
   assert.equal(advance1.data.booking.paymentStatus, 'refund_processing');
+  assert.ok(advance1.data.booking.refundProcessingAt);
+  assert.equal(advance1.data.booking.refundInitiatedAt, cancelled.refundInitiatedAt);
+  assert.equal(advance1.data.booking.refundCompletedDate, null);
   assert.equal(store.payments[0].status, 'refund_processing');
   assert.equal(store.payments[0].refunds[0].status, 'processing');
 
@@ -652,6 +662,8 @@ test('cancelling a paid booking restores seats once, starts one simulated refund
   assert.equal(advance2.data.refundStatusLabel, 'Refund Completed');
   assert.equal(advance2.data.booking.paymentStatus, 'refund_completed');
   assert.ok(advance2.data.booking.refundCompletedDate);
+  assert.ok(advance2.data.booking.refundProcessingAt);
+  assert.equal(advance2.data.booking.refundTransactionId, cancelled.refundTransactionId);
   assert.equal(store.payments[0].status, 'refund_completed');
   assert.equal(store.payments[0].refunds[0].status, 'completed');
   assert.equal(store.payments[0].refunds.length, 1);
@@ -665,6 +677,11 @@ test('cancelling a paid booking restores seats once, starts one simulated refund
   assert.equal(lookup.data.booking.paymentStatusLabel, 'Refund Completed');
   assert.equal(lookup.data.booking.refundStatus, 'refund_completed');
   assert.equal(lookup.data.booking.refundStatusLabel, 'Refund Completed');
+  assert.equal(lookup.data.booking.refundTransactionId, cancelled.refundTransactionId);
+  assert.ok(lookup.data.booking.refundInitiatedAt);
+  assert.ok(lookup.data.booking.refundProcessingAt);
+  assert.ok(lookup.data.booking.refundCompletedDate);
+  assert.equal(lookup.data.booking.paymentMethod, 'upi');
 
   const paymentsRes = await fetch(`${baseUrl}/api/admin/payments`, { headers: { cookie: adminCookie } });
   const paymentsData = await paymentsRes.json();
@@ -738,6 +755,8 @@ test('user registration/login isolates bookings by owner and stops users from ca
     name: 'Aarav Sharma',
     email: 'aarav@example.in',
     password: 'UserPass123!',
+    securityQuestion: 'What is your favourite colour?',
+    securityAnswer: 'Jaipur',
   });
   assert.equal(registerOne.response.status, 201);
   assert.equal(registerOne.data.user.role, 'user');
@@ -746,6 +765,8 @@ test('user registration/login isolates bookings by owner and stops users from ca
     name: 'Aarav Again',
     email: 'aarav@example.in',
     password: 'UserPass123!',
+    securityQuestion: 'What is your favourite colour?',
+    securityAnswer: 'Jaipur',
   });
   assert.equal(duplicate.response.status, 409);
 
@@ -753,6 +774,8 @@ test('user registration/login isolates bookings by owner and stops users from ca
     name: 'Meera Iyer',
     email: 'meera@example.in',
     password: 'UserPass123!',
+    securityQuestion: 'What is your favourite colour?',
+    securityAnswer: 'Pune',
   });
   assert.equal(registerTwo.response.status, 201);
 
@@ -867,7 +890,7 @@ test('manager can create, edit, safely delete events and search/filter bookings 
   const searchData = await search.json();
   assert.equal(searchData.registrations.length, 1);
   assert.equal(searchData.registrations[0].email, 'summit@example.in');
-  assert.equal(searchData.registrations[0].paymentStatusLabel, 'SUCCESS');
+  assert.equal(searchData.registrations[0].paymentStatusLabel, 'Successful');
   assert.match(searchData.registrations[0].transactionId, /^TXN-/);
   assert.equal(searchData.summary.totalRegistrations, 1);
 
@@ -1021,6 +1044,8 @@ test('remove from My Bookings hides only cancelled bookings for the owner and pr
     name: 'Remove Tester',
     email: 'remove@example.in',
     password: 'UserPass123!',
+    securityQuestion: 'What is your favourite colour?',
+    securityAnswer: 'Delhi',
   });
   assert.equal(register.response.status, 201);
   const login = await postJson('/api/auth/login', { email: 'remove@example.in', password: 'UserPass123!' });
@@ -1057,6 +1082,11 @@ test('remove from My Bookings hides only cancelled bookings for the owner and pr
   assert.equal(mineAfterCancel.bookings[0].refundStatus, 'refund_initiated');
   assert.equal(mineAfterCancel.bookings[0].refundAmount, 998);
   assert.equal(mineAfterCancel.bookings[0].registrationId, booking.registrationId);
+  assert.match(mineAfterCancel.bookings[0].refundTransactionId, /^REF-/);
+  assert.ok(mineAfterCancel.bookings[0].refundInitiatedAt);
+  assert.equal(mineAfterCancel.bookings[0].refundProcessingAt, null);
+  assert.equal(mineAfterCancel.bookings[0].paymentMethod, 'upi');
+  const refundTxId = mineAfterCancel.bookings[0].refundTransactionId;
 
   // Advance refund and check status remains correct after another refresh.
   const advance = await postJson(`/api/admin/registrations/${booking.id}/refund/advance`, {}, { cookie: adminCookie });
@@ -1065,6 +1095,9 @@ test('remove from My Bookings hides only cancelled bookings for the owner and pr
   const mineAfterAdvance = await (await fetch(`${baseUrl}/api/bookings/mine`, { headers: { cookie } })).json();
   assert.equal(mineAfterAdvance.bookings[0].refundStatus, 'refund_processing');
   assert.equal(mineAfterAdvance.bookings[0].paymentStatus, 'refund_processing');
+  assert.ok(mineAfterAdvance.bookings[0].refundProcessingAt);
+  assert.equal(mineAfterAdvance.bookings[0].refundTransactionId, refundTxId);
+  assert.equal(mineAfterAdvance.bookings[0].refundCompletedDate, null);
 
   const unauthenticatedRemove = await fetch(`${baseUrl}/api/bookings/${booking.id}/remove`, { method: 'PATCH' });
   assert.equal(unauthenticatedRemove.status, 401);
@@ -1099,6 +1132,9 @@ test('remove from My Bookings hides only cancelled bookings for the owner and pr
   assert.equal(adminRecord.registrationId, booking.registrationId);
   assert.equal(adminRecord.refundStatus, 'refund_processing');
   assert.equal(adminRecord.hiddenFromMyBookings, true);
+  assert.equal(adminRecord.refundTransactionId, refundTxId);
+  assert.ok(adminRecord.refundInitiatedAt);
+  assert.ok(adminRecord.refundProcessingAt);
   const lookup = await postJson('/api/bookings/lookup', { bookingRef: booking.bookingRef, email: 'remove@example.in' });
   assert.equal(lookup.response.status, 200);
   assert.equal(lookup.data.booking.bookingRef, booking.bookingRef);
@@ -1110,6 +1146,8 @@ test('remove from My Bookings hides only cancelled bookings for the owner and pr
   assert.equal(complete.data.booking.refundStatus, 'refund_completed');
   const adminCompleted = await (await fetch(`${baseUrl}/api/admin/registrations?search=${encodeURIComponent(booking.bookingRef)}`, { headers: { cookie: adminCookie } })).json();
   assert.equal(adminCompleted.registrations[0].refundStatusLabel, 'Refund Completed');
+  assert.equal(adminCompleted.registrations[0].refundTransactionId, refundTxId);
+  assert.ok(adminCompleted.registrations[0].refundCompletedDate);
   assert.equal(event.bookedSeats, 0);
 });
 

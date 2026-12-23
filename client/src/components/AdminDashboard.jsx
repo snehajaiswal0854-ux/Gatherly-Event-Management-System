@@ -589,7 +589,7 @@ export default function AdminDashboard({ user, onEventsRefresh, onNavigate }) {
                   onChange={(e) => setPaymentStatusFilter(e.target.value)}
                 >
                   <option value="all">All payment statuses</option>
-                  <option value="success">SUCCESS</option>
+                  <option value="success">Successful</option>
                   <option value="not_required">No Payment Required</option>
                   <option value="legacy_unpaid">Before payments · Not paid</option>
                   <option value="refund_initiated">Refund Initiated</option>
@@ -647,9 +647,26 @@ export default function AdminDashboard({ user, onEventsRefresh, onNavigate }) {
                         <td>{formatRupees(reg.totalAmount ?? 0)}</td>
                         <td>{paymentStatusLabel(reg.paymentStatus)}</td>
                         <td>
-                          {refundStatusLabel(refundStatus)}
-                          {reg.refundStatus !== 'not_applicable' && refundStatus !== 'not_applicable' && reg.refundAmount > 0 && (
-                            <> · {formatRupees(reg.refundAmount)}</>
+                          <div>
+                            {refundStatusLabel(refundStatus)}
+                            {reg.refundStatus !== 'not_applicable' && refundStatus !== 'not_applicable' && reg.refundAmount > 0 && (
+                              <> · {formatRupees(reg.refundAmount)}</>
+                            )}
+                          </div>
+                          {reg.refundTransactionId && (
+                            <div style={{ marginTop: '4px', fontSize: '0.82rem' }}>
+                              Refund ID: <code>{reg.refundTransactionId}</code>
+                            </div>
+                          )}
+                          {(reg.refundInitiatedAt || reg.refundProcessingAt || reg.refundCompletedDate) && (
+                            <div style={{ marginTop: '2px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                              {reg.refundInitiatedAt ? `Initiated: ${formatDateTime(reg.refundInitiatedAt)}` : ''}
+                              {reg.refundProcessingAt ? `${reg.refundInitiatedAt ? ' · ' : ''}Processing: ${formatDateTime(reg.refundProcessingAt)}` : ''}
+                              {reg.refundCompletedDate ? `${(reg.refundInitiatedAt || reg.refundProcessingAt) ? ' · ' : ''}Completed: ${formatDateTime(reg.refundCompletedDate)}` : ''}
+                            </div>
+                          )}
+                          {reg.refundReason && ['not_applicable', 'refund_not_eligible'].includes(refundStatus) && (
+                            <div style={{ marginTop: '2px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>{reg.refundReason}</div>
                           )}
                         </td>
                         <td>

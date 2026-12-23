@@ -5,9 +5,10 @@ import mongoose from 'mongoose';
 import app from './app.js';
 import { getPaymentConfig } from './services/payments/paymentConfig.js';
 import { startCheckoutExpiryWorker } from './services/payments/checkoutService.js';
+import { increaseSeatCapacityBy50 } from './migrations/increaseSeatCapacity50.js';
 
 const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.env');
-dotenv.config({ path: envPath });
+dotenv.config({ path: envPath, override: true });
 
 const required = ['MONGODB_URI', 'JWT_SECRET', 'FRONTEND_ORIGIN'];
 const missing = required.filter((key) => !process.env[key]);
@@ -82,6 +83,13 @@ void (async () => {
   if (!connected) {
     console.warn('API is running in degraded mode; /api/health will report database: disconnected until MongoDB is reachable.');
     scheduleReconnect();
+    return;
+  }
+  try {
+    const migrationResult = await increaseSeatCapacityBy50();
+    console.log(`Seat capacity migration: ${migrationResult.updated} event(s) updated (+50 seats).`);
+  } catch (error) {
+    console.error('Seat capacity migration failed:', error?.message || error);
   }
 })();
 

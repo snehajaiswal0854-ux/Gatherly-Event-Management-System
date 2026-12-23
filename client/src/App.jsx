@@ -8,6 +8,8 @@ import WhyChooseUs from './components/WhyChooseUs';
 import Footer from './components/Footer';
 import EventModal from './components/EventModal';
 import AuthModal from './components/AuthModal';
+import ForgotPassword from './components/ForgotPassword';
+import SecurityQuestionSetup from './components/SecurityQuestionSetup';
 import Dashboard from './components/Dashboard';
 import AdminDashboard from './components/AdminDashboard';
 import ContactPage from './components/ContactPage';
@@ -161,6 +163,7 @@ const [eventsError, setEventsError] = useState('');
   const [sessionChecked, setSessionChecked] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const [lookupPrefill, setLookupPrefill] = useState(null);
+  const [showSecuritySetup, setShowSecuritySetup] = useState(false);
 
   const syncLocationFromBrowser = useCallback(() => {
     setPathname(window.location.pathname);
@@ -339,6 +342,14 @@ const [eventsError, setEventsError] = useState('');
   };
 
   const authMode = authModeForPath(pathname);
+
+  useEffect(() => {
+    if (user && user.hasSecurityQuestion === false) {
+      setShowSecuritySetup(true);
+    } else {
+      setShowSecuritySetup(false);
+    }
+  }, [user]);
   const isHomeRoute = pathname === '/' || pathname === '/events' || pathname === '';
 
   const renderPage = () => {
@@ -375,6 +386,7 @@ const [eventsError, setEventsError] = useState('');
               setUser(nextUser);
               navigate('/account', true);
             }}
+            onForgotPassword={() => navigate('/forgot-password')}
           />
         );
       }
@@ -414,6 +426,7 @@ const [eventsError, setEventsError] = useState('');
             intentMessage="Sign in with your authorized Event Manager credentials to open the manager dashboard."
             onClose={() => navigate('/')}
             onAuthenticated={handleAuthenticated}
+            onForgotPassword={() => navigate('/forgot-password')}
           />
         );
       }
@@ -442,6 +455,12 @@ const [eventsError, setEventsError] = useState('');
       );
     }
 
+    if (pathname === '/forgot-password') {
+      return (
+        <ForgotPassword onBackToLogin={() => navigate('/login')} />
+      );
+    }
+
    if (authMode) {
       return (
         <AuthModal
@@ -449,6 +468,7 @@ const [eventsError, setEventsError] = useState('');
           onSwitchMode={(nextMode) => navigate(nextMode === 'register' ? '/register' : '/login')}
           onClose={() => navigate('/')}
           onAuthenticated={handleAuthenticated}
+          onForgotPassword={() => navigate('/forgot-password')}
         />
       );
     }
@@ -564,6 +584,17 @@ const [eventsError, setEventsError] = useState('');
     )}
 
     {renderPage()}
+
+    {showSecuritySetup && user && (
+      <SecurityQuestionSetup
+        user={user}
+        onSaved={(nextUser) => {
+          setUser(nextUser);
+          setShowSecuritySetup(false);
+        }}
+        onSkip={() => setShowSecuritySetup(false)}
+      />
+    )}
 
     <EventModal
       key={selectedEvent?.id || 'closed'}

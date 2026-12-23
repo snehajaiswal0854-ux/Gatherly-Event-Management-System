@@ -11,6 +11,7 @@ import { generateBookingRef, generateRegistrationId } from '../utils/bookingIds.
 import {
   EMAIL_REGEX,
   cancelBookingAndRestoreSeats,
+  canRemoveFromMyBookings,
   getCancellationFailure,
   isValidMobileNumber,
   normalizeMobileNumber,
@@ -162,7 +163,7 @@ router.post('/lookup', lookupLimit, async (req, res, next) => {
   }
 
   try {
-    const booking = await Booking.findOne({ bookingRef, email }).populate('event').lean();
+    const booking = await Booking.findOne({ bookingRef, email }).populate('event').populate('payment').lean();
     if (!booking) {
       return res.status(404).json({ error: 'No registration found for that reference ID and email address.' });
     }
@@ -180,7 +181,7 @@ router.post('/ticket', lookupLimit, async (req, res, next) => {
   }
 
   try {
-    const booking = await Booking.findOne({ bookingRef, email }).populate('event').lean();
+    const booking = await Booking.findOne({ bookingRef, email }).populate('event').populate('payment').lean();
     if (!booking) {
       return res.status(404).json({ error: 'No booking found for that reference ID and email address.' });
     }
@@ -231,10 +232,17 @@ router.post('/cancel', lookupLimit, async (req, res, next) => {
 
 router.get('/mine', requireAuth, async (req, res, next) => {
   try {
-    const bookings = await Booking.find({
+    const archivedOnly = req.query.archived === 'true' || req.query.removed === 'true';
+    const includeAll = req.query.all === 'true';
+    const filter = {
       $or: [{ user: req.user._id }, { email: req.user.email }],
-      hiddenFromMyBookings: { $ne: true },
-    }).populate('event').sort({ createdAt: -1 }).lean();
+    };
+    if (archivedOnly) {
+      filter.hiddenFromMyBookings = true;
+    } else if (!includeAll) {
+      filter.hiddenFromMyBookings = { $ne: true };
+    }
+    const bookings = await Booking.find(filter).populate('event').populate('payment').sort({ createdAt: -1 }).lean();
 
     res.json({
       bookings: bookings.map((booking) => serializeBookingRecord(booking, true)),
@@ -283,22 +291,28 @@ router.patch('/:id/remove', requireAuth, async (req, res, next) => {
     const booking = await Booking.findOne({
       _id: req.params.id,
       $or: [{ user: req.user._id }, { email: req.user.email }],
-    }).lean();
+    }).populate('event').lean();
     if (!booking) {
       return res.status(404).json({ error: 'Booking was not found.' });
     }
-    if (booking.status !== 'cancelled') {
+    if (booking.hiddenFromMyBookings) {
       return res.status(409).json({
-        error: 'Only cancelled bookings can be removed from My Bookings. Active bookings cannot be removed.',
-        code: 'BOOKING_NOT_CANCELLED',
+        error: 'This booking is already removed from My Bookings.',
+        code: 'ALREADY_REMOVED',
+      });
+    }
+    if (!canRemoveFromMyBookings(booking)) {
+      return res.status(409).json({
+        error: 'Only cancelled bookings, bookings whose cancellation period has expired, or past-event bookings can be removed from My Bookings.',
+        code: 'BOOKING_NOT_REMOVABLE',
       });
     }
 
     const updated = await Booking.findOneAndUpdate(
-      { _id: booking._id, status: 'cancelled' },
+      { _id: booking._id, $or: [{ user: req.user._id }, { email: req.user.email }] },
       { $set: { hiddenFromMyBookings: true, removedFromMyBookingsAt: new Date() } },
       { new: true }
-    ).populate('event').lean();
+    ).populate('event').populate('payment').lean();
 
     return res.json({
       message: 'Booking removed from My Bookings. The booking record, registration ID, payment details and cancellation history are preserved.',
@@ -314,5 +328,67 @@ function cancellationFailureMessage(failure, subject = 'Registration') {
   if (failure.code === 'ALREADY_CANCELLED') return 'This booking is already cancelled and cannot be cancelled again.';
   return `${subject} was not found or is already cancelled.`;
 }
+
+const archivedBookingsHandler = async (req, res, next) => {
+  try {
+    const bookings = await Booking.find({
+      $or: [{ user: req.user._id }, { email: req.user.email }],
+      hiddenFromMyBookings: true,
+    }).populate('event').populate('payment').sort({ createdAt: -1 }).lean();
+
+    res.json({
+      bookings: bookings.map((booking) => serializeBookingRecord(booking, true)),
+    });
+  } catch (e) {
+    next(e);
+  }
+};
+
+router.get('/archived', requireAuth, archivedBookingsHandler);
+router.get('/removed', requireAuth, archivedBookingsHandler);
+router.get('/mine/archived', requireAuth, archivedBookingsHandler);
+router.get('/mine/removed', requireAuth, archivedBookingsHandler);
+
+const archiveEligibleHandler = async (req, res, next) => {
+  try {
+    const candidates = await Booking.find({
+      $or: [{ user: req.user._id }, { email: req.user.email }],
+      hiddenFromMyBookings: { $ne: true },
+    }).populate('event').lean();
+
+    const eligible = candidates.filter((booking) => canRemoveFromMyBookings(booking));
+    let removedCount = 0;
+    for (const booking of eligible) {
+      const updated = await Booking.findOneAndUpdate(
+        {
+          _id: booking._id,
+          $or: [{ user: req.user._id }, { email: req.user.email }],
+          hiddenFromMyBookings: { $ne: true },
+        },
+        { $set: { hiddenFromMyBookings: true, removedFromMyBookingsAt: new Date() } },
+        { new: true }
+      );
+      if (updated) removedCount += 1;
+    }
+
+    res.json({
+      message: `Removed ${removedCount} eligible booking${removedCount === 1 ? '' : 's'} from My Bookings. Booking records are preserved.`,
+      removedCount,
+      archivedCount: removedCount,
+      count: removedCount,
+      removed: removedCount,
+    });
+  } catch (e) {
+    next(e);
+  }
+};
+
+router.post('/remove-all', requireAuth, archiveEligibleHandler);
+router.patch('/remove-all', requireAuth, archiveEligibleHandler);
+router.post('/remove-eligible', requireAuth, archiveEligibleHandler);
+router.patch('/remove-eligible', requireAuth, archiveEligibleHandler);
+router.post('/bulk-remove', requireAuth, archiveEligibleHandler);
+router.post('/archive-eligible', requireAuth, archiveEligibleHandler);
+router.patch('/archive-eligible', requireAuth, archiveEligibleHandler);
 
 export default router;

@@ -25,8 +25,8 @@ function makeIdempotencyKey() {
 }
 
 const friendlyRequestError = (error, fallback) => {
-  if (error && typeof error.status === 'number' && error.status < 500 && error.message && !/returned HTTP/i.test(error.message)) {
-    return error.message;
+  if (error && typeof error.status === 'number' && typeof error.message === 'string' && error.message.trim() && !/returned HTTP/i.test(error.message)) {
+    return error.message.trim();
   }
   return fallback;
 };
@@ -509,7 +509,7 @@ export default function EventModal({
               <p className="registration-confirmation__note">
                 Your seats are booked. Keep your Booking ID (<strong>{confirmation.bookingRef}</strong>), Registration ID and email address for your records.
                 {isPaidConfirmation
-                  ? ' Payment was processed by Gatherly’s local payment simulator. No real money was charged.'
+                  ? ' Payment was simulated by Gatherly. No real money was charged.'
                   : ' No payment was needed for this free event.'}
               </p>
               <div className="registration-confirmation__actions">
@@ -703,7 +703,7 @@ export default function EventModal({
                   )}
 
                   <p className="registration-confirmation__note">
-                    Payments are processed by Gatherly’s local simulated payment processor. No real money is charged. Card and UPI details are used only for this payment check and are never stored.
+                    Payments are simulated by Gatherly. No real money is charged, and card or UPI details are never stored.
                   </p>
                   <div className="registration-confirmation__actions">
                     <button type="button" className="btn btn--outline" onClick={handleBackFromPayment} disabled={busy}>

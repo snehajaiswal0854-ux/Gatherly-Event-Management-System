@@ -260,6 +260,7 @@ router.get('/registrations', async (req, res, next) => {
 
     const registrations = await Booking.find(bookingQuery)
       .populate('event')
+      .populate('payment')
       .sort({ createdAt: -1 })
       .lean();
 

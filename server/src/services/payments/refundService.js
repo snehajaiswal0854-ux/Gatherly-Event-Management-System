@@ -25,6 +25,14 @@ export async function startDemoRefundForBooking(booking) {
       : Math.round(Number(plain.event?.price || 0) * Number(plain.quantity || 0) * 100);
     const expectedDate = addCalendarDays(now, policyDays);
     const reason = 'Booking cancelled within the 24-hour cancellation window. Simulated refund initiated.';
+
+    let payment = null;
+    if (plain.payment) payment = await Payment.findById(plain.payment).lean().catch(() => null);
+    if (!payment) payment = await Payment.findOne({ booking: plain._id }).lean().catch(() => null);
+    const paymentRefunds = payment && Array.isArray(payment.refunds) ? payment.refunds : [];
+    const existingRefund = paymentRefunds.find((refund) => ['initiated', 'processing', 'completed'].includes(refund.status));
+    const refundTransactionId = plain.refundTransactionId || existingRefund?.refundId || `REF-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+
     await Booking.updateOne(
       { _id: plain._id },
       {
@@ -33,23 +41,20 @@ export async function startDemoRefundForBooking(booking) {
           refundStatus: 'refund_initiated',
           refundAmount: amount,
           refundReason: reason,
+          refundTransactionId,
+          refundInitiatedAt: now,
           cancellationDate: now,
           refundExpectedDate: expectedDate,
           refundPolicyDays: policyDays,
         },
-        $unset: { refundCompletedDate: '' },
+        $unset: { refundCompletedDate: '', refundProcessingAt: '' },
       }
     ).catch(() => {});
 
-    let payment = null;
-    if (plain.payment) payment = await Payment.findById(plain.payment).lean().catch(() => null);
-    if (!payment) payment = await Payment.findOne({ booking: plain._id }).lean().catch(() => null);
     if (payment) {
-      const refunds = Array.isArray(payment.refunds) ? payment.refunds : [];
-      const alreadyStarted = refunds.some((refund) => ['initiated', 'processing', 'completed'].includes(refund.status));
-      if (!alreadyStarted) {
+      if (!existingRefund) {
         const refundEntry = {
-          refundId: `REF-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
+          refundId: refundTransactionId,
           amount,
           currency: plain.currency || 'INR',
           status: 'initiated',
@@ -74,6 +79,8 @@ export async function startDemoRefundForBooking(booking) {
       amount: toRupees(amount),
       amountPaise: amount,
       reason,
+      transactionId: refundTransactionId,
+      initiatedAt: now,
       cancellationDate: now,
       expectedRefundDate: expectedDate,
       policyDays,
@@ -152,7 +159,9 @@ export async function advanceDemoRefund(bookingId) {
   const next = current === 'refund_initiated' ? 'refund_processing' : 'refund_completed';
   const now = new Date();
   const update = { refundStatus: next, paymentStatus: next };
+  if (next === 'refund_processing') update.refundProcessingAt = now;
   if (next === 'refund_completed') update.refundCompletedDate = now;
+  if (!booking.refundInitiatedAt) update.refundInitiatedAt = booking.cancellationDate || now;
 
   const claimed = await Booking.findOneAndUpdate(
     { _id: booking._id, status: 'cancelled', refundStatus: current },

@@ -16,7 +16,7 @@ A full-stack Event Management System for discovering curated Indian events, regi
   1. Registration form: full name, email, phone number, and number of tickets.
   2. Booking summary: event name, date, venue, quantity, price per ticket, and total amount.
   3. Payment page with UPI, Credit/Debit Card and Net Banking options, method-specific validated fields, a processing state, success/failure handling and retry.
-  4. Payment receipt and booking confirmation with unique Transaction ID (`TXN-...`), Registration ID (`REG-...`), Booking Reference (`GI-...`), event details, quantity, total, payment status **SUCCESS**, and booking status **Confirmed**.
+  4. Payment receipt and booking confirmation with unique Transaction ID (`TXN-...`), Registration ID (`REG-...`), Booking Reference (`GI-...`), event details, quantity, total, payment status **Successful**, and booking status **Confirmed**.
 - **Local Simulated Payment Processor**: The backend holds seats temporarily, validates payment inputs, simulates success or failure, stores only the payment method and transaction ID (never card, CVV or UPI credentials), confirms the booking on success, releases seats on failure, and blocks duplicate bookings. Free events use direct registration.
 - **My Bookings**: Signed-in users and guest lookups can view booking details, payment and booking statuses, download a PDF confirmation/ticket, and access cancelled bookings with refund information.
 - **Cancellation Policy & Seat Restoration**: Users can cancel only their own eligible bookings. A confirmation step shows the cancellation policy before cancelling. Duplicate cancellation requests are blocked, seats are restored exactly once, and original booking/registration IDs are preserved.

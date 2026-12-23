@@ -50,7 +50,8 @@ export async function fetchApiJsonWithRetry(
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const { signal: _ignoredSignal, ...fetchOptions } = options;
+      const fetchOptions = { ...options };
+      delete fetchOptions.signal;
       const response = await fetch(url, { ...fetchOptions, signal: AbortSignal.timeout(timeoutMs) });
       return await readApiJson(response, serviceName);
     } catch (error) {

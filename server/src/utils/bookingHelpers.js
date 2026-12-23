@@ -86,6 +86,26 @@ function deriveRefundStatus(booking, paymentStatus) {
   return 'refund_not_eligible';
 }
 
+export function isEventPast(event, now = new Date()) {
+  if (!event) return false;
+  const candidate = event.startDate || event.date;
+  if (!candidate) return false;
+  const parsed = candidate instanceof Date ? candidate : new Date(candidate);
+  return !Number.isNaN(parsed.getTime()) && parsed.getTime() <= now.getTime();
+}
+
+export function canRemoveFromMyBookings(booking, now = new Date()) {
+  if (!booking || booking.hiddenFromMyBookings) return false;
+  if (booking.status === 'cancelled') return true;
+  if (booking.status === 'confirmed') {
+    const deadline = getCancellationDeadline(booking);
+    const windowExpired = !deadline || now.getTime() > new Date(deadline).getTime();
+    if (windowExpired) return true;
+    if (isEventPast(booking.event, now)) return true;
+  }
+  return false;
+}
+
 export function serializeBookingRecord(booking, includeRegistrantDetails = false) {
   const event = booking.event && typeof booking.event === 'object' && 'title' in booking.event ? booking.event : null;
   const hasStoredPaymentStatus = typeof booking.paymentStatus === 'string' && booking.paymentStatus.length > 0;
@@ -106,6 +126,18 @@ export function serializeBookingRecord(booking, includeRegistrantDetails = false
   const canCancel = booking.status === 'confirmed'
     && Boolean(cancellationDeadline)
     && Date.now() <= cancellationDeadline.getTime();
+  const canRemove = canRemoveFromMyBookings(booking);
+  const paymentRecord = booking.payment && typeof booking.payment === 'object' && !Array.isArray(booking.payment)
+    ? booking.payment
+    : null;
+  const paymentRefunds = Array.isArray(paymentRecord?.refunds) ? paymentRecord.refunds : [];
+  const activePaymentRefund = paymentRefunds.find((refund) => ['initiated', 'processing', 'completed', 'processed'].includes(refund.status))
+    || paymentRefunds[paymentRefunds.length - 1]
+    || null;
+  const refundTransactionId = booking.refundTransactionId || activePaymentRefund?.refundId || '';
+  const refundInitiatedAt = booking.refundInitiatedAt || booking.cancellationDate || null;
+  const refundProcessingAt = booking.refundProcessingAt || null;
+  const refundCompletedDate = booking.refundCompletedDate || null;
 
   return {
     id: booking._id,
@@ -131,21 +163,33 @@ export function serializeBookingRecord(booking, includeRegistrantDetails = false
     refundAmountPaise,
     cancellationDate: booking.cancellationDate || null,
     refundExpectedDate: booking.refundExpectedDate || null,
-    refundCompletedDate: booking.refundCompletedDate || null,
+    refundInitiatedAt,
+    refundProcessingAt,
+    refundCompletedDate,
+    refundTransactionId,
     refundPolicyDays: booking.refundPolicyDays ?? null,
     refundReason: booking.refundReason || '',
     cancellationWindowHours: CANCELLATION_WINDOW_HOURS,
     cancellationDeadline: cancellationDeadline ? cancellationDeadline.toISOString() : null,
     canCancel,
+    canRemove,
+    removable: canRemove,
+    removalEligible: canRemove,
+    eventPast: isEventPast(event),
     cancellationWindowExpired: booking.status === 'confirmed' && Boolean(cancellationDeadline) && !canCancel,
     hiddenFromMyBookings: Boolean(booking.hiddenFromMyBookings),
     refund: {
       status: refundStatus,
       label: refundStatusLabel(refundStatus),
       amount: refundAmountPaise / 100,
+      transactionId: refundTransactionId,
+      method: booking.paymentMethod || '',
+      originalTransactionId: booking.transactionId || '',
       cancellationDate: booking.cancellationDate || null,
+      initiatedAt: refundInitiatedAt,
+      processingAt: refundProcessingAt,
       expectedRefundDate: booking.refundExpectedDate || null,
-      completedDate: booking.refundCompletedDate || null,
+      completedDate: refundCompletedDate,
       policyDays: booking.refundPolicyDays ?? null,
       reason: booking.refundReason || '',
       simulated: true,
@@ -217,6 +261,9 @@ export async function cancelBookingAndRestoreSeats(filter) {
     refundStatus: refund?.status,
     refundAmount: refund?.amountPaise,
     refundReason: refund?.reason || '',
+    refundTransactionId: refund?.transactionId || finalBooking.refundTransactionId || '',
+    refundInitiatedAt: refund?.initiatedAt || refund?.cancellationDate,
+    refundProcessingAt: undefined,
     cancellationDate: refund?.cancellationDate,
     refundExpectedDate: refund?.expectedRefundDate,
     refundPolicyDays: refund?.policyDays,

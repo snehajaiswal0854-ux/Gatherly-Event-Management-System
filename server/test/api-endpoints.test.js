@@ -193,13 +193,18 @@ before(async () => {
     const found = store.bookings.find((b) => store.matchesBookingFilter(b, filter)) || null;
     const hydrate = (item) =>
       item ? { ...item, event: store.events.find((e) => String(e._id) === String(item.event)) || null } : null;
-    return {
-      populate: () => ({
-        lean: async () => hydrate(found),
-      }),
-      lean: async () => (found ? { ...found } : null),
+    const query = {
+      populated: false,
+      populate() { query.populated = true; return query; },
+      lean: async () => (found
+        ? {
+            ...found,
+            ...(query.populated ? { event: store.events.find((e) => String(e._id) === String(found.event)) || null } : {}),
+          }
+        : null),
       then: (resolve, reject) => Promise.resolve(found ? { ...found } : null).then(resolve, reject),
     };
+    return query;
   });
 
   stub(Booking, 'create', async (doc) => {
@@ -213,8 +218,9 @@ before(async () => {
     return { ...created };
   });
 
-  stub(Booking, 'find', (filter = {}) => ({
-    populate: () => ({
+  stub(Booking, 'find', (filter = {}) => {
+    const chain = {
+      populate: () => chain,
       sort: () => ({
         lean: async () =>
           store.bookings
@@ -227,8 +233,9 @@ before(async () => {
               event: store.events.find((e) => String(e._id) === String(b.event)) || null,
             })),
       }),
-    }),
-  }));
+    };
+    return chain;
+  });
 
   stub(Booking, 'findOneAndUpdate', async (filter, update) => {
     const found = store.bookings.find((b) => store.matchesBookingFilter(b, filter));
@@ -290,13 +297,13 @@ test('health, seedEvents, GET /api/events and GET /api/events/:id work', async (
   assert.equal(listRes.status, 200);
   const listData = await listRes.json();
   assert.equal(listData.events.length, SEED_EVENTS.length);
-  assert.equal(listData.events[0].seatsLeft, 140);
+  assert.equal(listData.events[0].seatsLeft, 190);
 
   const singleRes = await fetch(`${baseUrl}/api/events/evt-05`);
   assert.equal(singleRes.status, 200);
   const singleData = await singleRes.json();
   assert.equal(singleData.event.id, 'evt-05');
-  assert.equal(singleData.event.availableSeats, 16);
+  assert.equal(singleData.event.availableSeats, 66);
 });
 
 test('direct guest event registration, validation, idempotency, overbooking, lookup, and cancellation work without login', async () => {

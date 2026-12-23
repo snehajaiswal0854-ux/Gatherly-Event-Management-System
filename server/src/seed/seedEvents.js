@@ -18,7 +18,8 @@ export const SEED_EVENTS = [
     description: 'A lively campus celebration with student bands, dance crews, street food and art installations. Come together for an unforgettable winter evening.',
     host: 'Udaan Student Collective',
     popularityScore: 95,
-    totalCapacity: 140,
+    totalCapacity: 190,
+    seatCapacityIncreased50: true,
     published: true,
   },
   {
@@ -34,7 +35,8 @@ export const SEED_EVENTS = [
     description: 'A full-day gathering for builders, founders and researchers exploring responsible AI, product craft and the next wave of Indian technology.',
     host: 'Build India Network',
     popularityScore: 98,
-    totalCapacity: 82,
+    totalCapacity: 132,
+    seatCapacityIncreased50: true,
     published: true,
   },
   {
@@ -50,7 +52,8 @@ export const SEED_EVENTS = [
     description: 'An easy-going evening for independent founders and creative leaders to share lessons, find collaborators and build meaningful connections.',
     host: 'Common Ground Mumbai',
     popularityScore: 86,
-    totalCapacity: 38,
+    totalCapacity: 88,
+    seatCapacityIncreased50: true,
     published: true,
   },
   {
@@ -66,7 +69,8 @@ export const SEED_EVENTS = [
     description: 'Celebrate the season with Bengali music, folk dance, local crafts and regional flavours from across West Bengal.',
     host: 'Basant Arts Foundation',
     popularityScore: 91,
-    totalCapacity: 190,
+    totalCapacity: 240,
+    seatCapacityIncreased50: true,
     published: true,
   },
   {
@@ -82,7 +86,8 @@ export const SEED_EVENTS = [
     description: 'Explore traditional Indian block printing with natural indigo dyes. All materials are included, and you will take home your own hand-printed textile.',
     host: 'Rang Collective',
     popularityScore: 84,
-    totalCapacity: 16,
+    totalCapacity: 66,
+    seatCapacityIncreased50: true,
     published: true,
   },
   {
@@ -98,7 +103,8 @@ export const SEED_EVENTS = [
     description: 'An open-air musical evening bringing together Sufi vocals and Indian classical strings beneath the trees of historic Sunder Nursery.',
     host: 'Mehfil Live',
     popularityScore: 97,
-    totalCapacity: 54,
+    totalCapacity: 104,
+    seatCapacityIncreased50: true,
     published: true,
   },
   {
@@ -114,7 +120,8 @@ export const SEED_EVENTS = [
     description: 'Meet independent planners, caterers, florists and designers bringing thoughtful Indian wedding celebrations to life. Includes tastings and live demonstrations.',
     host: 'Shaadi Stories India',
     popularityScore: 82,
-    totalCapacity: 75,
+    totalCapacity: 125,
+    seatCapacityIncreased50: true,
     published: true,
   },
 ];
