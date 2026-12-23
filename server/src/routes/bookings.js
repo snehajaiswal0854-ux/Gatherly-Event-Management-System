@@ -323,6 +323,46 @@ router.patch('/:id/remove', requireAuth, async (req, res, next) => {
   }
 });
 
+const restoreBookingHandler = async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(404).json({ error: 'Booking was not found.' });
+  }
+
+  try {
+    const booking = await Booking.findOne({
+      _id: req.params.id,
+      $or: [{ user: req.user._id }, { email: req.user.email }],
+    }).populate('event').populate('payment').lean();
+    if (!booking) {
+      return res.status(404).json({ error: 'Booking was not found.' });
+    }
+    if (!booking.hiddenFromMyBookings) {
+      return res.status(409).json({
+        error: 'This booking is not archived in My Bookings.',
+        code: 'NOT_ARCHIVED',
+      });
+    }
+
+    const updated = await Booking.findOneAndUpdate(
+      { _id: booking._id, $or: [{ user: req.user._id }, { email: req.user.email }] },
+      { $set: { hiddenFromMyBookings: false, removedFromMyBookingsAt: null } },
+      { new: true }
+    ).populate('event').populate('payment').lean();
+
+    return res.json({
+      message: 'Booking restored to My Bookings. The booking record is preserved.',
+      booking: serializeBookingRecord(updated, true),
+    });
+  } catch (e) {
+    return next(e);
+  }
+};
+
+router.patch('/:id/restore', requireAuth, restoreBookingHandler);
+router.post('/:id/restore', requireAuth, restoreBookingHandler);
+router.patch('/:id/unarchive', requireAuth, restoreBookingHandler);
+router.post('/:id/unarchive', requireAuth, restoreBookingHandler);
+
 function cancellationFailureMessage(failure, subject = 'Registration') {
   if (failure.code === 'CANCELLATION_WINDOW_EXPIRED') return failure.error;
   if (failure.code === 'ALREADY_CANCELLED') return 'This booking is already cancelled and cannot be cancelled again.';

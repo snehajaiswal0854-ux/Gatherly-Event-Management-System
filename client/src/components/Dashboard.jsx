@@ -323,6 +323,16 @@ function BookingDetails({
             {removing ? 'Removing…' : 'Remove from My Bookings'}
           </button>
         )}
+        {onRestore && booking.hiddenFromMyBookings && (
+          <button
+            type="button"
+            className="btn btn--outline"
+            disabled={restoringId === (booking.id || booking.bookingRef)}
+            onClick={() => onRestore(booking)}
+          >
+            {restoringId === (booking.id || booking.bookingRef) ? 'Restoring…' : 'Restore to My Bookings'}
+          </button>
+        )}
         <button type="button" className="btn btn--primary" onClick={onClose}>
           Close Details
         </button>
@@ -335,6 +345,8 @@ function RegistrationCard({
   booking,
   onCancel,
   onRemove,
+  onRestore,
+  restoringId,
   onViewDetails,
   cancellingId,
   removingId,
@@ -437,6 +449,16 @@ function RegistrationCard({
             {removing ? 'Removing…' : 'Remove from My Bookings'}
           </button>
         )}
+        {onRestore && booking.hiddenFromMyBookings && (
+          <button
+            type="button"
+            className="btn btn--outline"
+            disabled={restoringId === (booking.id || booking.bookingRef)}
+            onClick={() => onRestore(booking)}
+          >
+            {restoringId === (booking.id || booking.bookingRef) ? 'Restoring…' : 'Restore to My Bookings'}
+          </button>
+        )}
       </div>
     </article>
   );
@@ -483,6 +505,7 @@ export default function Dashboard({
   const [detailsBooking, setDetailsBooking] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [restoringId, setRestoringId] = useState('');
   const [bulkRemoveOpen, setBulkRemoveOpen] = useState(false);
   const [bulkRemoving, setBulkRemoving] = useState(false);
   const [archivedBookings, setArchivedBookings] = useState([]);
@@ -794,6 +817,39 @@ export default function Dashboard({
       setActionError(err.message);
     } finally {
       setBulkRemoving(false);
+    }
+  };
+
+  const handleRestore = async (booking) => {
+    if (!booking || restoringId) return;
+    const key = booking.id || booking.bookingRef;
+    setRestoringId(key);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const response = await fetch(apiUrl(`/api/bookings/${encodeURIComponent(booking.id)}/restore`), {
+        method: 'PATCH',
+        credentials: 'include',
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await readApiJson(response, 'Booking service');
+      const sameBooking = (item) => item && (item.id === booking.id || item.bookingRef === booking.bookingRef);
+      setArchivedBookings((prev) => prev.filter((item) => !sameBooking(item)));
+      if (data.booking) {
+        setMyBookings((prev) => {
+          const exists = prev.some(sameBooking);
+          if (exists) {
+            return prev.map((item) => (sameBooking(item) ? { ...item, ...data.booking, event: data.booking.event || item.event, hiddenFromMyBookings: false } : item));
+          }
+          return [{ ...data.booking, hiddenFromMyBookings: false }, ...prev];
+        });
+      }
+      setDetailsBooking((prev) => (prev && sameBooking(prev) ? { ...prev, hiddenFromMyBookings: false } : prev));
+      setActionMessage(data.message || 'Booking restored to My Bookings. The booking record is preserved.');
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setRestoringId('');
     }
   };
 
@@ -1131,9 +1187,11 @@ export default function Dashboard({
                       booking={booking}
                       cancellingId={cancellingId}
                       removingId={removingId}
+                      restoringId={restoringId}
                       onViewDetails={setDetailsBooking}
                       onViewEvent={onViewEvent}
                       onTicket={handleTicket}
+                      onRestore={handleRestore}
                       ticketBusyKey={ticketBusyKey}
                     />
                   ))}
