@@ -361,11 +361,6 @@ function RegistrationCard({
   const unitPrice = Number.isFinite(Number(booking.unitAmount)) ? Number(booking.unitAmount) : parsePriceAmount(event?.price);
   const totalAmount = Number.isFinite(Number(booking.totalAmount)) ? Number(booking.totalAmount) : unitPrice * booking.quantity;
   const paymentStatus = booking.paymentStatus || 'legacy_unpaid';
-  const refundStatus = getRefundStatus(booking);
-  const refundAmount = refundAmountFor(booking);
-  const refundReason = refundReasonFor(booking);
-  const expectedRefundDate = booking.refundExpectedDate || booking.refund?.expectedRefundDate;
-  const completedRefundDate = booking.refundCompletedDate || booking.refund?.completedDate;
   const cancellationAllowed = canCancelBooking(booking);
   const cancellationDeadline = getCancellationDeadline(booking);
   const cardKey = booking.id || booking.bookingRef;
@@ -519,10 +514,13 @@ export default function Dashboard({
   useEffect(() => {
     if (!user) return undefined;
     let active = true;
-    setMineLoading(true);
-    setMineLoaded(false);
-    setMineError('');
-    setMyBookings([]);
+    queueMicrotask(() => {
+      if (!active) return;
+      setMineLoading(true);
+      setMineLoaded(false);
+      setMineError('');
+      setMyBookings([]);
+    });
     fetchApiJsonWithRetry(apiUrl('/api/bookings/mine'), { credentials: 'include' }, 'Bookings service')
       .then((data) => {
         if (active) {
@@ -546,7 +544,10 @@ export default function Dashboard({
   useEffect(() => {
     if (!user || !showArchived) return undefined;
     let active = true;
-    setArchivedLoading(true);
+    queueMicrotask(() => {
+      if (!active) return;
+      setArchivedLoading(true);
+    });
     fetchApiJsonWithRetry(apiUrl('/api/bookings/archived'), { credentials: 'include' }, 'Bookings service')
       .then((data) => {
         if (active) setArchivedBookings(Array.isArray(data.bookings) ? data.bookings : []);
@@ -633,7 +634,6 @@ export default function Dashboard({
       clearInterval(timer);
     };
     // Poll only while a refund is in an active stage.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, mineHasActiveRefund, lookupHasActiveRefund, lookupRef, lookupEmailForPoll, lookupStatusForPoll]);
 
   const handleLookup = async (e) => {

@@ -163,7 +163,9 @@ const [eventsError, setEventsError] = useState('');
   const [sessionChecked, setSessionChecked] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const [lookupPrefill, setLookupPrefill] = useState(null);
-  const [showSecuritySetup, setShowSecuritySetup] = useState(false);
+  const [securitySetupDismissed, setSecuritySetupDismissed] = useState(false);
+  const needsSecuritySetup = Boolean(user && user.hasSecurityQuestion === false);
+  const showSecuritySetup = needsSecuritySetup && !securitySetupDismissed;
 
   const syncLocationFromBrowser = useCallback(() => {
     setPathname(window.location.pathname);
@@ -343,13 +345,6 @@ const [eventsError, setEventsError] = useState('');
 
   const authMode = authModeForPath(pathname);
 
-  useEffect(() => {
-    if (user && user.hasSecurityQuestion === false) {
-      setShowSecuritySetup(true);
-    } else {
-      setShowSecuritySetup(false);
-    }
-  }, [user]);
   const isHomeRoute = pathname === '/' || pathname === '/events' || pathname === '';
 
   const renderPage = () => {
@@ -590,9 +585,9 @@ const [eventsError, setEventsError] = useState('');
         user={user}
         onSaved={(nextUser) => {
           setUser(nextUser);
-          setShowSecuritySetup(false);
+          setSecuritySetupDismissed(true);
         }}
-        onSkip={() => setShowSecuritySetup(false)}
+        onSkip={() => setSecuritySetupDismissed(true)}
       />
     )}
 

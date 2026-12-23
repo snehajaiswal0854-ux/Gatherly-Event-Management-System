@@ -1151,6 +1151,110 @@ test('remove from My Bookings hides only cancelled bookings for the owner and pr
   assert.equal(event.bookedSeats, 0);
 });
 
+test('restore archived booking returns it to My Bookings without changing status, seats, payment or refund', async () => {
+  const adminCookie = await getAdminCookie();
+  const event = eventByKey('evt-paid');
+  const register = await postJson('/api/auth/register', {
+    name: 'Restore Tester',
+    email: 'restore@example.in',
+    password: 'UserPass123!',
+    securityQuestion: 'What is your favourite colour?',
+    securityAnswer: 'Delhi',
+  });
+  assert.equal(register.response.status, 201);
+  const login = await postJson('/api/auth/login', { email: 'restore@example.in', password: 'UserPass123!' });
+  const cookie = login.response.headers.get('set-cookie').split(';')[0];
+
+  const checkout = await startCheckout('evt-paid', {
+    email: 'restore@example.in', quantity: 2, cookie, fullName: 'Restore Tester',
+  });
+  assert.equal(checkout.response.status, 201);
+  const paid = await paySimulated(checkout.data.checkout.checkoutRef, 'restore@example.in');
+  assert.equal(paid.response.status, 200);
+  const booking = paid.data.booking;
+
+  const cancel = await fetch(`${baseUrl}/api/bookings/${booking.id}`, { method: 'DELETE', headers: { cookie } });
+  assert.equal(cancel.status, 200);
+  const cancelled = await cancel.json();
+  assert.equal(cancelled.booking.status, 'cancelled');
+
+  const remove = await fetch(`${baseUrl}/api/bookings/${booking.id}/remove`, { method: 'PATCH', headers: { cookie } });
+  assert.equal(remove.status, 200);
+  const removeData = await remove.json();
+  assert.equal(removeData.booking.hiddenFromMyBookings, true);
+
+  const archivedBefore = await (await fetch(`${baseUrl}/api/bookings/archived`, { headers: { cookie } })).json();
+  assert.equal(archivedBefore.bookings.length, 1);
+  assert.equal(archivedBefore.bookings[0].bookingRef, booking.bookingRef);
+  const mineBefore = await (await fetch(`${baseUrl}/api/bookings/mine`, { headers: { cookie } })).json();
+  assert.equal(mineBefore.bookings.length, 0);
+
+  const storedBefore = store.bookings.find((item) => String(item._id) === String(booking.id));
+  assert.equal(storedBefore.hiddenFromMyBookings, true);
+  assert.ok(storedBefore.removedFromMyBookingsAt);
+  const refundStatusBefore = storedBefore.refundStatus;
+  const paymentCountBefore = store.payments.length;
+
+  const restore = await fetch(`${baseUrl}/api/bookings/${booking.id}/restore`, { method: 'PATCH', headers: { cookie } });
+  assert.equal(restore.status, 200);
+  const restoreData = await restore.json();
+  assert.match(restoreData.message, /restored/i);
+  assert.equal(restoreData.booking.hiddenFromMyBookings, false);
+  assert.equal(restoreData.booking.status, 'cancelled');
+  assert.equal(restoreData.booking.bookingRef, booking.bookingRef);
+  assert.equal(restoreData.booking.registrationId, booking.registrationId);
+
+  const storedAfter = store.bookings.find((item) => String(item._id) === String(booking.id));
+  assert.equal(storedAfter.hiddenFromMyBookings, false);
+  assert.equal(storedAfter.removedFromMyBookingsAt, null);
+  assert.equal(storedAfter.status, 'cancelled');
+  assert.equal(storedAfter.refundStatus, refundStatusBefore);
+  assert.equal(storedAfter.bookingRef, booking.bookingRef);
+  assert.equal(storedAfter.registrationId, booking.registrationId);
+
+  const archivedAfter = await (await fetch(`${baseUrl}/api/bookings/archived`, { headers: { cookie } })).json();
+  assert.equal(archivedAfter.bookings.length, 0);
+  const mineAfter = await (await fetch(`${baseUrl}/api/bookings/mine`, { headers: { cookie } })).json();
+  assert.equal(mineAfter.bookings.length, 1);
+  assert.equal(mineAfter.bookings[0].bookingRef, booking.bookingRef);
+  assert.equal(mineAfter.bookings[0].status, 'cancelled');
+
+  assert.equal(event.bookedSeats, 0);
+  assert.equal(store.payments.length, paymentCountBefore);
+
+  const invalid = await fetch(`${baseUrl}/api/bookings/not-an-id/restore`, { method: 'PATCH', headers: { cookie } });
+  assert.equal(invalid.status, 404);
+
+  const checkout2 = await startCheckout('evt-paid', {
+    email: 'restore@example.in', quantity: 1, cookie, fullName: 'Restore Tester',
+  });
+  assert.equal(checkout2.response.status, 201);
+  const paid2 = await paySimulated(checkout2.data.checkout.checkoutRef, 'restore@example.in');
+  assert.equal(paid2.response.status, 200);
+  const booking2 = paid2.data.booking;
+  const restoreActive = await fetch(`${baseUrl}/api/bookings/${booking2.id}/restore`, { method: 'PATCH', headers: { cookie } });
+  assert.equal(restoreActive.status, 409);
+  const restoreActiveData = await restoreActive.json();
+  assert.equal(restoreActiveData.code, 'NOT_ARCHIVED');
+
+  const otherRegister = await postJson('/api/auth/register', {
+    name: 'Other User',
+    email: 'other@example.in',
+    password: 'UserPass123!',
+    securityQuestion: 'What is your favourite colour?',
+    securityAnswer: 'Blue',
+  });
+  assert.equal(otherRegister.response.status, 201);
+  const otherLogin = await postJson('/api/auth/login', { email: 'other@example.in', password: 'UserPass123!' });
+  const otherCookie = otherLogin.response.headers.get('set-cookie').split(';')[0];
+  const otherRestore = await fetch(`${baseUrl}/api/bookings/${booking.id}/restore`, { method: 'PATCH', headers: { cookie: otherCookie } });
+  assert.equal(otherRestore.status, 404);
+
+  const unauth = await fetch(`${baseUrl}/api/bookings/${booking.id}/restore`, { method: 'PATCH' });
+  assert.equal(unauth.status, 401);
+});
+
+
 test('failed simulated payment releases seats, retry succeeds, and card/net banking methods validate', async () => {
   const event = eventByKey('evt-paid');
 
